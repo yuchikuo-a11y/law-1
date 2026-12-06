@@ -28,7 +28,13 @@ function setup() {
     TEACHER_SALT: salt,
     TEACHER_HASH: hash_(TEACHER_PASSWORD, salt)
   });
-  getSheet_(SHEET.STU, HEAD.STU).getRange('A:A').setNumberFormat('@'); // 學號保持文字格式（避免前導 0 消失）
+  const stuSh = getSheet_(SHEET.STU, HEAD.STU);
+  stuSh.getRange('A:A').setNumberFormat('@'); // 學號保持文字格式（避免前導 0 消失）
+  // 預設學生帳號：學號 00000、密碼 00000（之後可自行修改）；已存在則略過
+  if (!table_(SHEET.STU).rows.some(r => sid_(r['學號']) === '00000')) {
+    const dsalt = Utilities.getUuid();
+    stuSh.appendRow(['00000', '預設學生', hash_('00000', dsalt), dsalt, nowStr_()]);
+  }
   getSheet_(SHEET.EXAM, HEAD.EXAM);
   getSheet_(SHEET.ATT, HEAD.ATT);
   getSheet_(SHEET.ITEM, HEAD.ITEM);
