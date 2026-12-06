@@ -192,8 +192,12 @@ const $ = s => document.getElementById(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const CIRC = ['①','②','③','④'];
 const clean = m => String(m && m.message ? m.message : m).replace(/^.*?Exception:\s*/, '');
+const NO_BACKEND = '此頁面無法直接登入，請改用 Apps Script 部署的網頁應用程式網址開啟。';
 function api(fn, ...args) {
   return new Promise((resolve, reject) => {
+    if (typeof google === 'undefined' || !google.script || !google.script.run) {
+      reject(new Error(NO_BACKEND)); return;
+    }
     google.script.run
       .withSuccessHandler(resolve)
       .withFailureHandler(e => reject(new Error(clean(e))))[fn](...args);
@@ -472,6 +476,7 @@ $('btnCopy').onclick = () => {
 };
 
 show('login', true); show('student', false); show('teacher', false); show('logout', false);
+if (typeof google === 'undefined' || !google.script) setMsg('loginMsg', NO_BACKEND);
 </script>
 </body>
 </html>
