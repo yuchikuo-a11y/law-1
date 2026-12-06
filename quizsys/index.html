@@ -148,6 +148,8 @@ th{color:var(--mut);font-weight:600}
     <h3 style="margin-top:0">建立考試</h3>
     <div class="row"><label>考試名稱</label><input id="exName" style="flex:1" placeholder="例如：第一次段考"></div>
     <div class="row" style="margin-top:8px"><label>每位學生可作答次數</label><input id="exAttempts" type="number" min="1" value="1"></div>
+    <div class="row" style="margin-top:8px"><label>開始時間（留空＝不限）</label><input id="exStart" type="datetime-local"></div>
+    <div class="row" style="margin-top:8px"><label>結束時間（留空＝不限）</label><input id="exEnd" type="datetime-local"></div>
     <p class="muted" style="margin:12px 0 4px">各分類題數（學生每次作答會隨機抽題，選項也會隨機排列）</p>
     <div id="catSetup"></div>
     <div class="row" style="margin-top:10px"><span id="exTotal" class="muted"></span><button class="primary" id="btnCreate">建立考試</button></div>
@@ -248,12 +250,14 @@ async function loadExams() {
   try {
     const exams = await api('listExamsForStudent', TOKEN);
     if (!exams.length) { list.innerHTML = '<p class="muted">目前沒有開放的考試。</p>'; return; }
-    list.innerHTML = '<table><tr><th>考試</th><th>題數</th><th>作答次數</th><th></th></tr>' +
+    list.innerHTML = '<table><tr><th>考試</th><th>時間</th><th>題數</th><th>作答次數</th><th></th></tr>' +
       exams.map(e => {
         const left = e.maxAttempts - e.used;
-        const btn = left <= 0 ? '停止作答' : (e.inProgress ? '繼續作答' : '開始作答');
-        return `<tr><td>${esc(e.name)}</td><td>${e.count}</td><td>${e.used} / ${e.maxAttempts}</td>
-          <td><button class="primary" data-start="${esc(e.id)}" ${left <= 0 ? 'disabled' : ''}>${btn}</button></td></tr>`;
+        const range = e.start ? `${e.start.slice(0, 16)} ～ ${e.end ? e.end.slice(0, 16) : '不限'}` : '不限時';
+        const blocked = left <= 0 || (!e.inProgress && !!e.timeState);
+        const btn = left <= 0 ? '停止作答' : (e.inProgress ? '繼續作答' : (e.timeState || '開始作答'));
+        return `<tr><td>${esc(e.name)}</td><td>${esc(range)}</td><td>${e.count}</td><td>${e.used} / ${e.maxAttempts}</td>
+          <td><button class="primary" data-start="${esc(e.id)}" ${blocked ? 'disabled' : ''}>${esc(btn)}</button></td></tr>`;
       }).join('') + '</table>';
     list.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startExam(b.dataset.start, b));
   } catch (e) { list.innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
@@ -412,21 +416,45 @@ $('btnCreate').onclick = async () => {
     if (n > 0) cats[CATS[Number(inp.dataset.cat)].code] = n;
   });
   try {
-    await api('createExam', TOKEN, { name: $('exName').value, cats: cats, attempts: Number($('exAttempts').value) || 1 });
+    await api('createExam', TOKEN, { name: $('exName').value, cats: cats, attempts: Number($('exAttempts').value) || 1,
+      start: $('exStart').value, end: $('exEnd').value });
     setMsg('exMsg', '考試已建立並開放', false);
-    $('exName').value = '';
+    $('exName').value = ''; $('exStart').value = ''; $('exEnd').value = '';
     loadExamTable();
   } catch (e) { setMsg('exMsg', e.message); }
 };
 async function loadExamTable() {
   try {
     const list = await api('listExams', TOKEN);
-    $('examTable').innerHTML = list.length ? '<table><tr><th>考試</th><th>次數上限</th><th>已交卷</th><th>平均分</th><th>狀態</th></tr>' +
-      list.map(e => `<tr><td>${esc(e.name)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
-        <td><button data-open="${esc(e.id)}" data-on="${e.open ? 0 : 1}">${e.open ? '關閉' : '開放'}</button></td></tr>`).join('') + '</table>'
+    $('examTable').innerHTML = list.length ? '<table><tr><th>考試</th><th>時間範圍</th><th>狀態</th><th>次數上限</th><th>已交卷</th><th>平均分</th><th>操作</th></tr>' +
+      list.map(e => {
+        const range = e.start ? `${e.start.slice(0, 16)} ～ ${e.end ? e.end.slice(0, 16) : '不限'}` : '不限時';
+        const state = !e.open ? '已關閉' : (e.timeState || '可作答');
+        return `<tr><td>${esc(e.name)}</td><td>${esc(range)}</td><td>${esc(state)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
+          <td style="white-space:nowrap">
+            <button data-open="${esc(e.id)}" data-on="${e.open ? 0 : 1}">${e.open ? '關閉' : '開放'}</button>
+            <button data-del="${esc(e.id)}">刪除</button>
+            <span data-confirm="${esc(e.id)}" class="hidden" style="color:var(--bad)">確定刪除？
+              <button data-delok="${esc(e.id)}" style="color:var(--bad)">確定</button>
+              <button data-delcancel="${esc(e.id)}">取消</button></span>
+          </td></tr>`;
+      }).join('') + '</table>'
       : '<p class="muted">尚未建立考試。</p>';
-    $('examTable').querySelectorAll('[data-open]').forEach(b => b.onclick = async () => {
+    const tbl = $('examTable');
+    tbl.querySelectorAll('[data-open]').forEach(b => b.onclick = async () => {
       try { await api('setExamOpen', TOKEN, b.dataset.open, b.dataset.on === '1'); loadExamTable(); } catch (e) { setMsg('exMsg', e.message); }
+    });
+    tbl.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+      b.classList.add('hidden');
+      tbl.querySelector(`[data-confirm="${CSS.escape(b.dataset.del)}"]`).classList.remove('hidden');
+    });
+    tbl.querySelectorAll('[data-delcancel]').forEach(b => b.onclick = () => loadExamTable());
+    tbl.querySelectorAll('[data-delok]').forEach(b => b.onclick = async () => {
+      try {
+        const r = await api('deleteExam', TOKEN, b.dataset.delok);
+        setMsg('exMsg', `已刪除考試（連同 ${r.removedAttempts} 筆作答紀錄）`, false);
+        loadExamTable();
+      } catch (e) { setMsg('exMsg', e.message); }
     });
   } catch (e) { setMsg('exMsg', e.message); }
 }

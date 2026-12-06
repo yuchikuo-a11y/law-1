@@ -13,7 +13,7 @@ const TZ = 'Asia/Taipei';
 const SHEET = { BANK: '題庫', STU: '學生', EXAM: '考試', ATT: '作答', ITEM: '逐題' };
 const HEAD = {
   STU:  ['學號', '姓名', '密碼雜湊', '鹽', '建立時間'],
-  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間'],
+  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間', '開始時間', '結束時間'],
   ATT:  ['作答ID', '考試ID', '學號', '姓名', '次數序', '開始時間', '交卷時間', '狀態', '題目JSON', '作答JSON', '分數', '答對', '題數'],
   ITEM: ['作答ID', '考試ID', '學號', '姓名', '題目ID', '分類', '答對']
 };
@@ -35,7 +35,9 @@ function setup() {
     const dsalt = Utilities.getUuid();
     stuSh.appendRow(['00000', '預設學生', hash_('00000', dsalt), dsalt, nowStr_()]);
   }
-  getSheet_(SHEET.EXAM, HEAD.EXAM);
+  const examSh = getSheet_(SHEET.EXAM, HEAD.EXAM);
+  ensureHeaders_(examSh, HEAD.EXAM);
+  textCols_(examSh, ['開始時間', '結束時間']);
   // 作答、逐題的學號欄（C 欄）也要是文字格式，否則 00000 會被存成 0，之後比對失敗
   getSheet_(SHEET.ATT, HEAD.ATT).getRange('C:C').setNumberFormat('@');
   getSheet_(SHEET.ITEM, HEAD.ITEM).getRange('C:C').setNumberFormat('@');
@@ -84,6 +86,42 @@ function updateRow_(name, rowNum, head, patch) {
   sh.getRange(rowNum, 1, 1, head.length).setValues([cur]);
 }
 
+// 舊的工作表若缺少新欄位，補上標題列
+function ensureHeaders_(sh, head) {
+  const cur = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(String);
+  head.forEach(h => {
+    if (cur.indexOf(h) < 0) { cur.push(h); sh.getRange(1, cur.length).setValue(h); }
+  });
+}
+// 指定欄位設為文字格式，避免日期時間字串被自動轉成日期物件
+function textCols_(sh, names) {
+  const hdr = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  names.forEach(n => {
+    const idx = hdr.indexOf(n);
+    if (idx >= 0) sh.getRange(1, idx + 1, sh.getMaxRows(), 1).setNumberFormat('@');
+  });
+}
+// 把試算表讀到的時間值統一成 yyyy-MM-dd HH:mm:ss 字串
+function timeStr_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, TZ, 'yyyy-MM-dd HH:mm:ss');
+  return String(v == null ? '' : v).trim();
+}
+// 前端 datetime-local 的值（yyyy-MM-ddTHH:mm）轉成 yyyy-MM-dd HH:mm:ss；空白代表不限制
+function normTime_(s) {
+  s = String(s || '').trim();
+  if (!s) return '';
+  s = s.replace('T', ' ');
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s)) s += ':00';
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)) throw new Error('時間格式錯誤');
+  return s;
+}
+// 回傳考試目前的時間狀態：'' 代表可以開始作答，否則為原因
+function examWindow_(e) {
+  const st = timeStr_(e['開始時間']), en = timeStr_(e['結束時間']), now = nowStr_();
+  if (st && now < st) return '尚未開始';
+  if (en && now > en) return '已結束';
+  return '';
+}
 function nowStr_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'); }
 function hash_(pw, salt) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + pw));
@@ -256,8 +294,13 @@ function createExam(token, spec) {
   });
   if (!total) throw new Error('請至少選擇一個分類並設定題數');
   const attempts = Math.max(1, Math.floor(Number(spec.attempts) || 1));
+  const start = normTime_(spec.start), end = normTime_(spec.end);
+  if (start && end && end <= start) throw new Error('結束時間必須晚於開始時間');
   const id = 'E' + Utilities.getUuid().slice(0, 8);
-  getSheet_(SHEET.EXAM, HEAD.EXAM).appendRow([id, name, JSON.stringify(clean), attempts, 'Y', nowStr_()]);
+  const sh = getSheet_(SHEET.EXAM, HEAD.EXAM);
+  ensureHeaders_(sh, HEAD.EXAM);
+  textCols_(sh, ['開始時間', '結束時間']);
+  sh.appendRow([id, name, JSON.stringify(clean), attempts, 'Y', nowStr_(), start, end]);
   return { id: id, total: total };
 }
 function attemptsSubmitted_(examId, sid) {
@@ -274,9 +317,28 @@ function listExams(token) {
     return {
       id: id, name: String(e['名稱']), spec: String(e['分類規格']),
       attempts: Number(e['可作答次數']), open: String(e['開放']).toUpperCase() === 'Y',
-      submitted: done.length, avg: avg
+      submitted: done.length, avg: avg,
+      start: timeStr_(e['開始時間']), end: timeStr_(e['結束時間']), timeState: examWindow_(e)
     };
   });
+}
+// 刪除考試：連同該考試的作答與逐題紀錄一併刪除（需先在前端確認）
+function deleteExam(token, examId) {
+  session_(token, 'teacher');
+  examId = String(examId || '');
+  const ex = table_(SHEET.EXAM);
+  const exRow = ex.rows.find(r => String(r['考試ID']) === examId);
+  if (!exRow) throw new Error('找不到考試');
+  let removedAtt = 0;
+  [SHEET.ATT, SHEET.ITEM].forEach(name => {
+    const t = table_(name);
+    const rows = t.rows.filter(r => String(r['考試ID']) === examId);
+    if (name === SHEET.ATT) removedAtt = rows.length;
+    const sh = ss_().getSheetByName(name);
+    rows.map(r => r._row).sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
+  });
+  ss_().getSheetByName(SHEET.EXAM).deleteRow(exRow._row);
+  return { removedAttempts: removedAtt };
 }
 function setExamOpen(token, examId, open) {
   session_(token, 'teacher');
@@ -302,7 +364,8 @@ function listExamsForStudent(token) {
         String(a['考試ID']) === String(e['考試ID']) && attSid_(a['學號'], me.sid) && a['狀態'] === '作答中');
       return {
         id: String(e['考試ID']), name: String(e['名稱']), count: count,
-        maxAttempts: maxA, used: done, inProgress: inProg
+        maxAttempts: maxA, used: done, inProgress: inProg,
+        start: timeStr_(e['開始時間']), end: timeStr_(e['結束時間']), timeState: examWindow_(e)
       };
     });
 }
@@ -321,6 +384,8 @@ function startExam(token, examId) {
   if (inProg) {
     return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))) };
   }
+  const win = examWindow_(exam);
+  if (win) throw new Error('此考試' + win);
 
   const spec = JSON.parse(String(exam['分類規格']));
   const pool = pool_();
