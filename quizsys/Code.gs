@@ -1,0 +1,467 @@
+/*******************************************************************
+ * 民俗調理業評量系統 — 後端（Google Apps Script）
+ * 資料儲存在綁定的 Google 試算表：題庫 / 學生 / 考試 / 作答 / 逐題
+ * 答案與抽題結果只存在試算表與伺服器，不會傳給學生端。
+ *******************************************************************/
+
+const TEACHER_PASSWORD = '12345'; // 預設老師密碼；只在執行一次 setup() 時使用，之後老師可在系統內「修改密碼」
+const SESSION_SECONDS = 6 * 60 * 60;      // 登入有效 6 小時
+const LOCK_FAILS = 5;                     // 連續錯誤幾次後暫時鎖定
+const LOCK_SECONDS = 10 * 60;             // 鎖定 10 分鐘
+const TZ = 'Asia/Taipei';
+
+const SHEET = { BANK: '題庫', STU: '學生', EXAM: '考試', ATT: '作答', ITEM: '逐題' };
+const HEAD = {
+  STU:  ['學號', '姓名', '密碼雜湊', '鹽', '建立時間'],
+  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間'],
+  ATT:  ['作答ID', '考試ID', '學號', '姓名', '次數序', '開始時間', '交卷時間', '狀態', '題目JSON', '作答JSON', '分數', '答對', '題數'],
+  ITEM: ['作答ID', '考試ID', '學號', '姓名', '題目ID', '分類', '答對']
+};
+
+/* ============ 初始化（只執行一次） ============ */
+function setup() {
+  if (!ss_().getSheetByName(SHEET.BANK)) {
+    throw new Error('請先建立「題庫」工作表並匯入 question_bank.csv');
+  }
+  const salt = Utilities.getUuid();
+  PropertiesService.getScriptProperties().setProperties({
+    TEACHER_SALT: salt,
+    TEACHER_HASH: hash_(TEACHER_PASSWORD, salt)
+  });
+  getSheet_(SHEET.STU, HEAD.STU).getRange('A:A').setNumberFormat('@'); // 學號保持文字格式（避免前導 0 消失）
+  getSheet_(SHEET.EXAM, HEAD.EXAM);
+  getSheet_(SHEET.ATT, HEAD.ATT);
+  getSheet_(SHEET.ITEM, HEAD.ITEM);
+  return '設定完成';
+}
+
+function doGet() {
+  return HtmlService.createHtmlOutputFromFile('index')
+    .setTitle('民俗調理業評量系統')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/* ============ 基礎工具 ============ */
+function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
+
+function getSheet_(name, head) {
+  let sh = ss_().getSheetByName(name);
+  if (!sh) {
+    sh = ss_().insertSheet(name);
+    if (head) sh.appendRow(head);
+  }
+  return sh;
+}
+
+// 讀取整張表：回傳 {head, rows}，每列是 {欄名: 值, _row: 試算表列號}
+function table_(name) {
+  const sh = ss_().getSheetByName(name);
+  if (!sh) return { head: [], rows: [] };
+  const v = sh.getDataRange().getValues();
+  const head = (v[0] || []).map(String);
+  const rows = v.slice(1).map((r, i) => {
+    const o = { _row: i + 2 };
+    head.forEach((h, j) => { o[h] = r[j]; });
+    return o;
+  });
+  return { head: head, rows: rows };
+}
+
+function updateRow_(name, rowNum, head, patch) {
+  const sh = ss_().getSheetByName(name);
+  const cur = sh.getRange(rowNum, 1, 1, head.length).getValues()[0];
+  Object.keys(patch).forEach(k => {
+    const idx = head.indexOf(k);
+    if (idx >= 0) cur[idx] = patch[k];
+  });
+  sh.getRange(rowNum, 1, 1, head.length).setValues([cur]);
+}
+
+function nowStr_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss'); }
+function hash_(pw, salt) {
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + pw));
+}
+function shuffle_(a) {
+  const r = a.slice();
+  for (let i = r.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = r[i]; r[i] = r[j]; r[j] = t;
+  }
+  return r;
+}
+function sid_(s) { return String(s == null ? '' : s).trim(); }
+function csvCell_(v) {
+  const s = String(v == null ? '' : v);
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+/* ============ 工作階段 ============ */
+function newSession_(obj) {
+  const token = Utilities.getUuid();
+  CacheService.getScriptCache().put('s_' + token, JSON.stringify(obj), SESSION_SECONDS);
+  return token;
+}
+function session_(token, role) {
+  const raw = CacheService.getScriptCache().get('s_' + String(token || ''));
+  if (!raw) throw new Error('登入已過期，請重新登入');
+  const s = JSON.parse(raw);
+  if (role && s.role !== role) throw new Error('權限不足');
+  return s;
+}
+
+/* ============ 題庫 ============ */
+function bank_() {
+  return table_(SHEET.BANK).rows
+    .filter(r => String(r['id'] || '').trim() !== '')
+    .map(r => ({
+      id: String(r['id']),
+      code: String(r['category_code']),
+      cat: String(r['category']),
+      subject: String(r['subject']),
+      stem: String(r['stem']),
+      opts: ['option1', 'option2', 'option3', 'option4'].map(k => String(r[k] == null ? '' : r[k])),
+      ans: Number(r['answer']),
+      img: String(r['needs_image'] || '').trim().toUpperCase() === 'Y'
+    }));
+}
+// 可出題：排除需附圖、選項不完整的題目
+function pool_() {
+  return bank_().filter(q => !q.img && q.opts.every(o => o !== ''));
+}
+// 教師端：各分類名稱與可出題數
+function bankSummary(token) {
+  session_(token, 'teacher');
+  const pool = pool_();
+  const order = [];
+  const seen = {};
+  bank_().forEach(q => {
+    if (!seen[q.code]) { seen[q.code] = { code: q.code, name: q.cat, subject: q.subject, pool: 0 }; order.push(seen[q.code]); }
+  });
+  pool.forEach(q => { seen[q.code].pool++; });
+  return order;
+}
+
+/* ============ 教師登入與密碼 ============ */
+function loginTeacher(pw) {
+  const cache = CacheService.getScriptCache();
+  const fk = 'f_T';
+  if (Number(cache.get(fk) || 0) >= LOCK_FAILS) throw new Error('錯誤次數過多，請稍後再試');
+  const p = PropertiesService.getScriptProperties();
+  const salt = p.getProperty('TEACHER_SALT');
+  const hash = p.getProperty('TEACHER_HASH');
+  if (!salt) throw new Error('尚未執行 setup()');
+  if (hash_(String(pw || ''), salt) !== hash) {
+    cache.put(fk, String(Number(cache.get(fk) || 0) + 1), LOCK_SECONDS);
+    throw new Error('老師密碼錯誤');
+  }
+  cache.remove(fk);
+  return { token: newSession_({ role: 'teacher' }) };
+}
+function changeTeacherPassword(token, oldPw, newPw) {
+  session_(token, 'teacher');
+  const p = PropertiesService.getScriptProperties();
+  if (hash_(String(oldPw || ''), p.getProperty('TEACHER_SALT')) !== p.getProperty('TEACHER_HASH')) {
+    throw new Error('原密碼錯誤');
+  }
+  if (String(newPw || '').length < 6) throw new Error('新密碼至少 6 碼');
+  const salt = Utilities.getUuid();
+  p.setProperties({ TEACHER_SALT: salt, TEACHER_HASH: hash_(String(newPw), salt) });
+  return '已更新';
+}
+
+/* ============ 學生登入與帳號 ============ */
+function loginStudent(sid, pw) {
+  sid = sid_(sid);
+  const cache = CacheService.getScriptCache();
+  const fk = 'f_' + sid;
+  if (Number(cache.get(fk) || 0) >= LOCK_FAILS) throw new Error('錯誤次數過多，請 10 分鐘後再試或請老師重設密碼');
+  const t = table_(SHEET.STU);
+  const st = t.rows.find(r => sid_(r['學號']) === sid);
+  if (!st || hash_(String(pw || ''), String(st['鹽'])) !== String(st['密碼雜湊'])) {
+    cache.put(fk, String(Number(cache.get(fk) || 0) + 1), LOCK_SECONDS);
+    throw new Error('學號或密碼錯誤');
+  }
+  cache.remove(fk);
+  const name = String(st['姓名']);
+  return { token: newSession_({ role: 'student', sid: sid, name: name }), name: name };
+}
+function changeStudentPassword(token, oldPw, newPw) {
+  const me = session_(token, 'student');
+  const t = table_(SHEET.STU);
+  const st = t.rows.find(r => sid_(r['學號']) === me.sid);
+  if (!st || hash_(String(oldPw || ''), String(st['鹽'])) !== String(st['密碼雜湊'])) throw new Error('原密碼錯誤');
+  if (String(newPw || '').length < 6) throw new Error('新密碼至少 6 碼');
+  const salt = Utilities.getUuid();
+  updateRow_(SHEET.STU, st._row, t.head, { '密碼雜湊': hash_(String(newPw), salt), '鹽': salt });
+  return '密碼已更新';
+}
+
+/* ============ 學生管理（教師） ============ */
+// 每行格式：學號,姓名,初始密碼（逗號、全形逗號或 Tab 分隔）
+function importStudents(token, text) {
+  session_(token, 'teacher');
+  const sh = getSheet_(SHEET.STU, HEAD.STU);
+  const existing = {};
+  table_(SHEET.STU).rows.forEach(r => { existing[sid_(r['學號'])] = true; });
+  const out = [];
+  const skipped = [];
+  String(text || '').split(/\r?\n/).forEach(line => {
+    if (!line.trim()) return;
+    const parts = line.split(/[,，\t]/).map(s => s.trim());
+    const sid = parts[0], name = parts[1], pw = parts[2];
+    if (!sid || !name || !pw) { skipped.push(line.trim() + '（格式錯誤）'); return; }
+    if (existing[sid]) { skipped.push(sid + '（已存在）'); return; }
+    const salt = Utilities.getUuid();
+    out.push([sid, name, hash_(pw, salt), salt, nowStr_()]);
+    existing[sid] = true;
+  });
+  if (out.length) sh.getRange(sh.getLastRow() + 1, 1, out.length, HEAD.STU.length).setValues(out);
+  return { added: out.length, skipped: skipped };
+}
+function listStudents(token) {
+  session_(token, 'teacher');
+  return table_(SHEET.STU).rows.map(r => ({ sid: sid_(r['學號']), name: String(r['姓名']), created: String(r['建立時間'] || '') }));
+}
+function resetStudentPassword(token, sid, newPw) {
+  session_(token, 'teacher');
+  if (String(newPw || '').length < 6) throw new Error('密碼至少 6 碼');
+  const t = table_(SHEET.STU);
+  const st = t.rows.find(r => sid_(r['學號']) === sid_(sid));
+  if (!st) throw new Error('找不到此學生');
+  const salt = Utilities.getUuid();
+  updateRow_(SHEET.STU, st._row, t.head, { '密碼雜湊': hash_(String(newPw), salt), '鹽': salt });
+  return '已重設';
+}
+
+/* ============ 考試管理（教師） ============ */
+// spec: {name, cats: {分類代碼: 題數}, attempts}
+function createExam(token, spec) {
+  session_(token, 'teacher');
+  const name = String(spec.name || '').trim();
+  if (!name) throw new Error('請輸入考試名稱');
+  const pool = pool_();
+  const cats = spec.cats || {};
+  const clean = {};
+  let total = 0;
+  Object.keys(cats).forEach(code => {
+    const n = Math.floor(Number(cats[code]) || 0);
+    if (n <= 0) return;
+    const have = pool.filter(q => q.code === code).length;
+    if (n > have) throw new Error('分類 ' + code + ' 可出題數只有 ' + have + ' 題');
+    clean[code] = n;
+    total += n;
+  });
+  if (!total) throw new Error('請至少選擇一個分類並設定題數');
+  const attempts = Math.max(1, Math.floor(Number(spec.attempts) || 1));
+  const id = 'E' + Utilities.getUuid().slice(0, 8);
+  getSheet_(SHEET.EXAM, HEAD.EXAM).appendRow([id, name, JSON.stringify(clean), attempts, 'Y', nowStr_()]);
+  return { id: id, total: total };
+}
+function attemptsSubmitted_(examId, sid) {
+  return table_(SHEET.ATT).rows.filter(r =>
+    String(r['考試ID']) === examId && sid_(r['學號']) === sid && r['狀態'] === '已交卷').length;
+}
+function listExams(token) {
+  session_(token, 'teacher');
+  const att = table_(SHEET.ATT).rows;
+  return table_(SHEET.EXAM).rows.map(e => {
+    const id = String(e['考試ID']);
+    const done = att.filter(a => String(a['考試ID']) === id && a['狀態'] === '已交卷');
+    const avg = done.length ? Math.round(done.reduce((s, a) => s + Number(a['分數'] || 0), 0) / done.length) : null;
+    return {
+      id: id, name: String(e['名稱']), spec: String(e['分類規格']),
+      attempts: Number(e['可作答次數']), open: String(e['開放']).toUpperCase() === 'Y',
+      submitted: done.length, avg: avg
+    };
+  });
+}
+function setExamOpen(token, examId, open) {
+  session_(token, 'teacher');
+  const t = table_(SHEET.EXAM);
+  const e = t.rows.find(r => String(r['考試ID']) === String(examId));
+  if (!e) throw new Error('找不到考試');
+  updateRow_(SHEET.EXAM, e._row, t.head, { '開放': open ? 'Y' : 'N' });
+  return '已更新';
+}
+
+/* ============ 學生考試 ============ */
+function listExamsForStudent(token) {
+  const me = session_(token, 'student');
+  return table_(SHEET.EXAM).rows
+    .filter(e => String(e['開放']).toUpperCase() === 'Y')
+    .map(e => {
+      const spec = JSON.parse(String(e['分類規格']));
+      const count = Object.keys(spec).reduce((s, k) => s + spec[k], 0);
+      const done = attemptsSubmitted_(String(e['考試ID']), me.sid);
+      const inProg = table_(SHEET.ATT).rows.some(a =>
+        String(a['考試ID']) === String(e['考試ID']) && sid_(a['學號']) === me.sid && a['狀態'] === '作答中');
+      return {
+        id: String(e['考試ID']), name: String(e['名稱']), count: count,
+        maxAttempts: Number(e['可作答次數']), used: done, inProgress: inProg
+      };
+    });
+}
+// 發題：每次作答都重新隨機抽題、隨機排列選項；答案只存在試算表中
+function startExam(token, examId) {
+  const me = session_(token, 'student');
+  examId = String(examId || '');
+  const exam = table_(SHEET.EXAM).rows.find(r => String(r['考試ID']) === examId);
+  if (!exam) throw new Error('找不到考試');
+  if (String(exam['開放']).toUpperCase() !== 'Y') throw new Error('此考試目前未開放');
+
+  const mine = table_(SHEET.ATT).rows.filter(a => String(a['考試ID']) === examId && sid_(a['學號']) === me.sid);
+  const inProg = mine.find(a => a['狀態'] === '作答中');
+  if (inProg) {
+    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))) };
+  }
+  const done = mine.filter(a => a['狀態'] === '已交卷').length;
+  if (done >= Number(exam['可作答次數'])) throw new Error('已達作答次數上限');
+
+  const spec = JSON.parse(String(exam['分類規格']));
+  const pool = pool_();
+  let key = [];
+  Object.keys(spec).forEach(code => {
+    const cands = shuffle_(pool.filter(q => q.code === code));
+    if (cands.length < spec[code]) throw new Error('分類 ' + code + ' 題庫不足');
+    cands.slice(0, spec[code]).forEach(q => {
+      const perm = shuffle_([0, 1, 2, 3]);
+      key.push({
+        id: q.id, code: code, cat: q.cat, stem: q.stem,
+        opts: perm.map(k => q.opts[k]),
+        correct: perm.indexOf(q.ans - 1)
+      });
+    });
+  });
+  key = shuffle_(key);
+
+  const attId = 'A' + Utilities.getUuid().slice(0, 8);
+  getSheet_(SHEET.ATT, HEAD.ATT).appendRow([
+    attId, examId, me.sid, me.name, done + 1, nowStr_(), '', '作答中',
+    JSON.stringify(key), '', '', '', key.length
+  ]);
+  return { attemptId: attId, questions: publicQs_(key) };
+}
+function publicQs_(key) {
+  return key.map(q => ({ id: q.id, cat: q.cat, stem: q.stem, opts: q.opts }));
+}
+
+// answers: {題目ID: 顯示的選項序號 0–3}
+function submitExam(token, attemptId, answers) {
+  const me = session_(token, 'student');
+  const t = table_(SHEET.ATT);
+  const att = t.rows.find(a => String(a['作答ID']) === String(attemptId));
+  if (!att || sid_(att['學號']) !== me.sid) throw new Error('找不到作答紀錄');
+  if (att['狀態'] !== '作答中') throw new Error('此次作答已交卷');
+
+  const key = JSON.parse(String(att['題目JSON']));
+  const ans = answers || {};
+  let correct = 0;
+  const byCat = {};
+  const itemRows = [];
+  const review = key.map(q => {
+    const raw = ans[q.id];
+    const sel = (raw === undefined || raw === null || raw === '') ? null : Number(raw);
+    const ok = sel === q.correct;
+    if (ok) correct++;
+    byCat[q.cat] = byCat[q.cat] || { ok: 0, total: 0 };
+    byCat[q.cat].total++;
+    if (ok) byCat[q.cat].ok++;
+    itemRows.push([String(attemptId), String(att['考試ID']), me.sid, me.name, q.id, q.cat, ok ? 'Y' : 'N']);
+    return { stem: q.stem, opts: q.opts, correct: q.correct, selected: sel, ok: ok };
+  });
+  const total = key.length;
+  const score = total ? Math.round(correct / total * 100) : 0;
+
+  if (itemRows.length) {
+    const ish = getSheet_(SHEET.ITEM, HEAD.ITEM);
+    ish.getRange(ish.getLastRow() + 1, 1, itemRows.length, HEAD.ITEM.length).setValues(itemRows);
+  }
+  updateRow_(SHEET.ATT, att._row, t.head, {
+    '交卷時間': nowStr_(), '狀態': '已交卷', '分數': score, '答對': correct, '題數': total
+  });
+  return { score: score, correct: correct, total: total, byCat: byCat, review: review };
+}
+
+function myResults(token) {
+  const me = session_(token, 'student');
+  const exams = {};
+  table_(SHEET.EXAM).rows.forEach(e => { exams[String(e['考試ID'])] = String(e['名稱']); });
+  return table_(SHEET.ATT).rows
+    .filter(a => sid_(a['學號']) === me.sid && a['狀態'] === '已交卷')
+    .map(a => ({
+      attemptId: String(a['作答ID']), exam: exams[String(a['考試ID'])] || '',
+      no: Number(a['次數序']), time: String(a['交卷時間']), score: Number(a['分數']),
+      correct: Number(a['答對']), total: Number(a['題數'])
+    }))
+    .sort((x, y) => (y.time > x.time ? 1 : -1));
+}
+
+/* ============ 統計（教師） ============ */
+// examId 留空代表全部考試
+function stats(token, examId) {
+  session_(token, 'teacher');
+  examId = String(examId || '');
+  const examNames = {};
+  table_(SHEET.EXAM).rows.forEach(e => { examNames[String(e['考試ID'])] = String(e['名稱']); });
+  const atts = table_(SHEET.ATT).rows
+    .filter(a => a['狀態'] === '已交卷' && (!examId || String(a['考試ID']) === examId));
+  const attIds = {};
+  atts.forEach(a => { attIds[String(a['作答ID'])] = true; });
+  const items = table_(SHEET.ITEM).rows.filter(r => attIds[String(r['作答ID'])]);
+
+  // 每題正確率
+  const q = {};
+  items.forEach(r => {
+    const k = String(r['題目ID']);
+    q[k] = q[k] || { id: k, cat: String(r['分類']), total: 0, ok: 0 };
+    q[k].total++;
+    if (r['答對'] === 'Y') q[k].ok++;
+  });
+  const stemOf = {};
+  bank_().forEach(b => { stemOf[b.id] = b.stem; });
+  const questions = Object.keys(q).map(k => {
+    const x = q[k];
+    return { id: x.id, cat: x.cat, stem: stemOf[x.id] || '', total: x.total, ok: x.ok, rate: Math.round(x.ok / x.total * 100) };
+  }).sort((a, b) => a.rate - b.rate || b.total - a.total);
+
+  // 每次作答各分類正確率，再依分類取平均
+  const per = {};
+  items.forEach(r => {
+    const k = String(r['作答ID']) + '|' + String(r['分類']);
+    per[k] = per[k] || { cat: String(r['分類']), ok: 0, total: 0 };
+    per[k].total++;
+    if (r['答對'] === 'Y') per[k].ok++;
+  });
+  const catAgg = {};
+  Object.keys(per).forEach(k => {
+    const p = per[k];
+    catAgg[p.cat] = catAgg[p.cat] || { cat: p.cat, sum: 0, n: 0 };
+    catAgg[p.cat].sum += p.ok / p.total * 100;
+    catAgg[p.cat].n++;
+  });
+  const categories = Object.keys(catAgg).sort().map(c => ({
+    cat: c, avg: Math.round(catAgg[c].sum / catAgg[c].n), n: catAgg[c].n
+  }));
+
+  const attempts = atts.map(a => ({
+    attemptId: String(a['作答ID']), sid: sid_(a['學號']), name: String(a['姓名']),
+    exam: examNames[String(a['考試ID'])] || '', no: Number(a['次數序']), time: String(a['交卷時間']),
+    score: Number(a['分數']), correct: Number(a['答對']), total: Number(a['題數'])
+  })).sort((x, y) => (x.sid > y.sid ? 1 : x.sid < y.sid ? -1 : (y.time > x.time ? 1 : -1)));
+
+  return { attempts: attempts, questions: questions, categories: categories, csv: buildCsv_(atts, per, examNames) };
+}
+
+function buildCsv_(atts, per, examNames) {
+  const cats = Object.keys(per).map(k => per[k].cat).filter((c, i, arr) => arr.indexOf(c) === i).sort();
+  const lines = [['學號', '姓名', '考試', '次數序', '交卷時間', '分數', '答對', '題數'].concat(cats.map(c => c + '(%)'))];
+  atts.forEach(a => {
+    const row = [a['學號'], a['姓名'], examNames[String(a['考試ID'])] || '', a['次數序'], a['交卷時間'], a['分數'], a['答對'], a['題數']];
+    cats.forEach(c => {
+      const p = per[String(a['作答ID']) + '|' + c];
+      row.push(p ? Math.round(p.ok / p.total * 100) : '');
+    });
+    lines.push(row);
+  });
+  return '﻿' + lines.map(r => r.map(csvCell_).join(',')).join('\r\n');
+}

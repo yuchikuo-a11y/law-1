@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>民俗調理業評量系統</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--mut:#667085;--acc:#2563eb;--ok:#15803d;--bad:#b91c1c;--line:#e4e7ec;--warn:#fffbeb}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;font-size:15px}
+header{background:#fff;border-bottom:1px solid var(--line);padding:12px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header b{font-size:1.1em;flex:1}
+main{max-width:920px;margin:0 auto;padding:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 13px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+button.nav{border:0;background:none;padding:6px 8px;color:var(--mut)}
+button.nav.on{color:var(--acc);font-weight:700;border-bottom:2px solid var(--acc);border-radius:0}
+button:disabled{opacity:.45;cursor:default}
+input,select,textarea{font:inherit;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#fff}
+input[type=number]{width:84px}
+textarea{width:100%;min-height:110px;font-family:ui-monospace,monospace;font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.muted{color:var(--mut);font-size:.9em}
+.hidden{display:none!important}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:8px;margin:8px 0;cursor:pointer;background:#fff}
+.opt:hover{border-color:#93c5fd}
+.opt.sel{border-color:var(--acc);background:#eff6ff}
+.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden}
+.bar>div{height:100%;background:var(--acc);transition:width .2s}
+.grid{display:flex;flex-wrap:wrap;gap:6px}
+.grid button{width:44px;padding:4px 0;font-size:.9em}
+table{width:100%;border-collapse:collapse;margin-top:8px;font-size:.93em}
+td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mut);font-weight:600}
+.msg{color:var(--bad);margin:8px 0 0;min-height:1.2em}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.warn{background:var(--warn);border:1px solid #fcd34d;border-radius:8px;padding:10px 12px;margin-top:12px}
+.rv{border-bottom:1px solid var(--line);padding:10px 0}
+.rv .o{padding:2px 6px}
+.rv .o.ok{color:var(--ok);font-weight:600}
+.big{font-size:1.8em;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <b>民俗調理業評量系統</b>
+  <span id="who" class="muted"></span>
+  <button id="logout" class="hidden">登出</button>
+</header>
+<main>
+
+<!-- 登入 -->
+<section id="login">
+  <div class="card" style="max-width:420px;margin:24px auto">
+    <div class="tabs">
+      <button id="tabS" class="nav on">學生登入</button>
+      <button id="tabT" class="nav">老師登入</button>
+    </div>
+    <div id="loginStu">
+      <p class="muted" style="margin-top:0">請輸入學號與老師提供的密碼。</p>
+      <div class="row"><label>學號</label><input id="sid" autocomplete="username" style="flex:1"></div>
+      <div class="row" style="margin-top:8px"><label>密碼</label><input id="spw" type="password" autocomplete="current-password" style="flex:1"></div>
+      <div class="row" style="margin-top:12px"><span></span><button class="primary" id="btnStu">登入</button></div>
+    </div>
+    <div id="loginTea" class="hidden">
+      <div class="row"><label>老師密碼</label><input id="tpw" type="password" style="flex:1"></div>
+      <div class="row" style="margin-top:12px"><span></span><button class="primary" id="btnTea">登入</button></div>
+    </div>
+    <p id="loginMsg" class="msg"></p>
+  </div>
+</section>
+
+<!-- 學生 -->
+<section id="student" class="hidden">
+  <div class="tabs">
+    <button class="nav on" data-sv="stuExams">考試</button>
+    <button class="nav" data-sv="stuResults">我的成績</button>
+    <button class="nav" data-sv="stuPw">修改密碼</button>
+  </div>
+  <div id="stuExams" class="card">
+    <div id="examList"></div>
+  </div>
+  <div id="stuResults" class="card hidden">
+    <div id="resultList"></div>
+  </div>
+  <div id="stuPw" class="card hidden" style="max-width:420px">
+    <div class="row"><label>原密碼</label><input id="oldPw" type="password"></div>
+    <div class="row" style="margin-top:8px"><label>新密碼（至少 6 碼）</label><input id="newPw" type="password"></div>
+    <div class="row" style="margin-top:12px"><span></span><button class="primary" id="btnPw">更新密碼</button></div>
+    <p id="pwMsg" class="msg"></p>
+  </div>
+
+  <!-- 作答 -->
+  <div id="quiz" class="hidden">
+    <div class="card">
+      <div class="row"><span id="progText" class="muted"></span><span id="catText" class="muted"></span></div>
+      <div class="bar" style="margin:8px 0 14px"><div id="bar" style="width:0"></div></div>
+      <div id="stem" style="font-size:1.08em;font-weight:600"></div>
+      <div id="opts"></div>
+    </div>
+    <div class="card"><div class="muted" style="margin-bottom:8px">題號（藍色＝已作答）</div><div id="qgrid" class="grid"></div></div>
+    <div class="row">
+      <span><button id="qPrev">上一題</button> <button id="qNext">下一題</button></span>
+      <button class="primary" id="qSubmit">交卷</button>
+    </div>
+    <div id="pending" class="warn hidden">
+      <span id="pendingText"></span>
+      <span style="float:right"><button id="pendBack">返回作答</button> <button class="primary" id="pendGo">仍要交卷</button></span>
+    </div>
+    <p id="quizMsg" class="msg"></p>
+  </div>
+
+  <!-- 成績 -->
+  <div id="result" class="hidden">
+    <div class="card">
+      <h3 style="margin:0 0 6px">作答結果</h3>
+      <div id="score" class="big"></div>
+      <div id="byCat"></div>
+      <div class="row" style="margin-top:12px"><button id="rBack" class="primary">回考試列表</button></div>
+    </div>
+    <div class="card"><h3 style="margin:0 0 4px">題目檢討</h3><div id="review"></div></div>
+  </div>
+</section>
+
+<!-- 老師 -->
+<section id="teacher" class="hidden">
+  <div class="tabs">
+    <button class="nav on" data-tv="tStu">學生管理</button>
+    <button class="nav" data-tv="tExam">考試管理</button>
+    <button class="nav" data-tv="tStat">成績統計</button>
+    <button class="nav" data-tv="tPw">修改密碼</button>
+  </div>
+
+  <div id="tPw" class="card hidden" style="max-width:420px">
+    <h3 style="margin-top:0">修改老師密碼</h3>
+    <div class="row"><label>原密碼</label><input id="tOldPw" type="password" style="flex:1"></div>
+    <div class="row" style="margin-top:8px"><label>新密碼（至少 6 碼）</label><input id="tNewPw" type="password" style="flex:1"></div>
+    <div class="row" style="margin-top:8px"><label>再輸入一次新密碼</label><input id="tNewPw2" type="password" style="flex:1"></div>
+    <div class="row" style="margin-top:12px"><span></span><button class="primary" id="btnTPw">更新密碼</button></div>
+    <p id="tPwMsg" class="msg"></p>
+  </div>
+
+  <div id="tStu" class="card">
+    <h3 style="margin-top:0">匯入學生</h3>
+    <p class="muted">每行一位：<code>學號,姓名,初始密碼</code>（逗號、全形逗號或 Tab 皆可；密碼至少 6 碼）。已存在的學號會略過。</p>
+    <textarea id="stuText" placeholder="A001,王小明,pw123456"></textarea>
+    <div class="row" style="margin-top:8px"><span id="impMsg" class="muted"></span><button class="primary" id="btnImport">匯入</button></div>
+    <h3>學生名單</h3>
+    <div id="stuList"></div>
+  </div>
+
+  <div id="tExam" class="card hidden">
+    <h3 style="margin-top:0">建立考試</h3>
+    <div class="row"><label>考試名稱</label><input id="exName" style="flex:1" placeholder="例如：第一次段考"></div>
+    <div class="row" style="margin-top:8px"><label>每位學生可作答次數</label><input id="exAttempts" type="number" min="1" value="1"></div>
+    <p class="muted" style="margin:12px 0 4px">各分類題數（學生每次作答會隨機抽題，選項也會隨機排列）</p>
+    <div id="catSetup"></div>
+    <div class="row" style="margin-top:10px"><span id="exTotal" class="muted"></span><button class="primary" id="btnCreate">建立考試</button></div>
+    <p id="exMsg" class="msg"></p>
+    <h3>考試列表</h3>
+    <div id="examTable"></div>
+  </div>
+
+  <div id="tStat" class="card hidden">
+    <div class="row">
+      <label>考試
+        <select id="statExam"><option value="">全部考試</option></select>
+      </label>
+      <button id="btnStat">重新整理</button>
+    </div>
+    <h3>每位學生的成績紀錄</h3>
+    <div id="attTable"></div>
+    <h3>各分類平均（每次作答的分類正確率平均）</h3>
+    <div id="catTable"></div>
+    <h3>題目正確率（由低到高，前 25 題）</h3>
+    <div id="qTable"></div>
+    <h3>匯出 CSV</h3>
+    <p class="muted">複製下方內容，貼到 Excel 或 Google 試算表即可。</p>
+    <textarea id="csvBox" readonly></textarea>
+    <div class="row" style="margin-top:6px"><span></span><button id="btnCopy">複製 CSV</button></div>
+    <p id="statMsg" class="msg"></p>
+  </div>
+</section>
+
+</main>
+<script>
+/* ---------- 共用 ---------- */
+let TOKEN = null, ROLE = null, NAME = '';
+const $ = s => document.getElementById(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const CIRC = ['①','②','③','④'];
+const clean = m => String(m && m.message ? m.message : m).replace(/^.*?Exception:\s*/, '');
+function api(fn, ...args) {
+  return new Promise((resolve, reject) => {
+    google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(e => reject(new Error(clean(e))))[fn](...args);
+  });
+}
+function show(id, on = true) { $(id).classList.toggle('hidden', !on); }
+function setMsg(id, text, isErr = true) { const el = $(id); el.textContent = text || ''; el.className = isErr ? 'msg' : 'msg ok'; }
+
+/* ---------- 登入 ---------- */
+$('tabS').onclick = () => { $('tabS').classList.add('on'); $('tabT').classList.remove('on'); show('loginStu', true); show('loginTea', false); };
+$('tabT').onclick = () => { $('tabT').classList.add('on'); $('tabS').classList.remove('on'); show('loginTea', true); show('loginStu', false); };
+$('btnStu').onclick = async () => {
+  try {
+    const r = await api('loginStudent', $('sid').value, $('spw').value);
+    TOKEN = r.token; ROLE = 'student'; NAME = r.name;
+    enterStudent();
+  } catch (e) { setMsg('loginMsg', e.message); }
+};
+$('btnTea').onclick = async () => {
+  try {
+    const r = await api('loginTeacher', $('tpw').value);
+    TOKEN = r.token; ROLE = 'teacher'; NAME = '老師';
+    enterTeacher();
+  } catch (e) { setMsg('loginMsg', e.message); }
+};
+$('spw').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnStu').click(); });
+$('tpw').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnTea').click(); });
+$('logout').onclick = () => { TOKEN = null; ROLE = null; show('login'); show('student', false); show('teacher', false); show('logout', false); $('who').textContent = ''; setMsg('loginMsg', ''); };
+
+function enterStudent() {
+  show('login', false); show('teacher', false); show('student', true); show('logout', true);
+  $('who').textContent = '學生：' + NAME;
+  switchStu('stuExams');
+}
+function enterTeacher() {
+  show('login', false); show('student', false); show('teacher', true); show('logout', true);
+  $('who').textContent = '老師';
+  switchTea('tStu');
+}
+function quizOff() { show('quiz', false); show('result', false); }
+
+/* ---------- 學生：考試 ---------- */
+function switchStu(v) {
+  document.querySelectorAll('[data-sv]').forEach(b => b.classList.toggle('on', b.dataset.sv === v));
+  ['stuExams','stuResults','stuPw'].forEach(id => show(id, id === v));
+  quizOff();
+  if (v === 'stuExams') loadExams();
+  if (v === 'stuResults') loadResults();
+}
+document.querySelectorAll('[data-sv]').forEach(b => b.onclick = () => switchStu(b.dataset.sv));
+
+async function loadExams() {
+  const list = $('examList');
+  list.innerHTML = '<span class="muted">載入中…</span>';
+  try {
+    const exams = await api('listExamsForStudent', TOKEN);
+    if (!exams.length) { list.innerHTML = '<p class="muted">目前沒有開放的考試。</p>'; return; }
+    list.innerHTML = '<table><tr><th>考試</th><th>題數</th><th>作答次數</th><th></th></tr>' +
+      exams.map(e => {
+        const left = e.maxAttempts - e.used;
+        const btn = e.inProgress ? '繼續作答' : (left > 0 ? '開始作答' : '已完成');
+        return `<tr><td>${esc(e.name)}</td><td>${e.count}</td><td>${e.used} / ${e.maxAttempts}</td>
+          <td><button class="primary" data-start="${esc(e.id)}" ${(!e.inProgress && left <= 0) ? 'disabled' : ''}>${btn}</button></td></tr>`;
+      }).join('') + '</table>';
+    list.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startExam(b.dataset.start, b));
+  } catch (e) { list.innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
+}
+
+let Q = null;
+async function startExam(id, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api('startExam', TOKEN, id);
+    Q = { attemptId: r.attemptId, items: r.questions, i: 0, sel: {} };
+    document.querySelectorAll('[data-sv]').forEach(b => b.classList.remove('on'));
+    ['stuExams','stuResults','stuPw','result'].forEach(x => show(x, false));
+    show('quiz', true);
+    $('quizMsg').textContent = '';
+    renderQ();
+  } catch (e) { alert_(e.message); if (btn) btn.disabled = false; }
+}
+function alert_(text) { $('examList').insertAdjacentHTML('afterbegin', `<p class="msg">${esc(text)}</p>`); }
+
+function renderQ() {
+  const n = Q.items.length, i = Q.i, it = Q.items[i];
+  $('progText').textContent = `第 ${i + 1} / ${n} 題`;
+  $('catText').textContent = it.cat;
+  $('bar').style.width = ((i + 1) / n * 100) + '%';
+  $('stem').textContent = it.stem;
+  $('opts').innerHTML = it.opts.map((o, k) =>
+    `<div class="opt${Q.sel[it.id] === k ? ' sel' : ''}" data-k="${k}"><strong>${CIRC[k]}</strong><span>${esc(o)}</span></div>`).join('');
+  $('qgrid').innerHTML = Q.items.map((x, j) => {
+    const answered = Q.sel[x.id] !== undefined;
+    const st = (answered ? 'background:#dbeafe;border:1px solid var(--acc)' : 'background:#fff;border:1px solid var(--line)') + (j === i ? ';font-weight:700;outline:2px solid var(--ink)' : '');
+    return `<button data-j="${j}" style="${st}">${j + 1}</button>`;
+  }).join('');
+  $('qPrev').disabled = i === 0;
+  $('qNext').disabled = i === n - 1;
+}
+$('opts').addEventListener('click', e => {
+  const el = e.target.closest('.opt'); if (!el || !Q) return;
+  Q.sel[Q.items[Q.i].id] = Number(el.dataset.k);
+  renderQ();
+});
+$('qgrid').addEventListener('click', e => {
+  const b = e.target.closest('button[data-j]'); if (!b || !Q) return;
+  Q.i = Number(b.dataset.j); renderQ();
+});
+$('qPrev').onclick = () => { if (Q && Q.i > 0) { Q.i--; renderQ(); } };
+$('qNext').onclick = () => { if (Q && Q.i < Q.items.length - 1) { Q.i++; renderQ(); } };
+$('qSubmit').onclick = () => {
+  const unanswered = Q.items.filter(q => Q.sel[q.id] === undefined).length;
+  if (unanswered > 0) {
+    $('pendingText').textContent = `尚有 ${unanswered} 題未作答，確定要交卷嗎？`;
+    show('pending', true);
+  } else submitNow();
+};
+$('pendBack').onclick = () => show('pending', false);
+$('pendGo').onclick = () => submitNow();
+
+async function submitNow() {
+  show('pending', false);
+  $('qSubmit').disabled = true;
+  try {
+    const r = await api('submitExam', TOKEN, Q.attemptId, Q.sel);
+    renderResult(r);
+  } catch (e) {
+    setMsg('quizMsg', e.message);
+  } finally { $('qSubmit').disabled = false; }
+}
+
+function renderResult(r) {
+  show('quiz', false); show('result', true);
+  $('score').innerHTML = `${r.correct} / ${r.total} 題答對　<span class="${r.score >= 60 ? 'ok' : 'bad'}">${r.score} 分</span>`;
+  const cats = Object.keys(r.byCat);
+  $('byCat').innerHTML = cats.length ? '<table><tr><th>分類</th><th>答對／題數</th></tr>' +
+    cats.map(c => `<tr><td>${esc(c)}</td><td>${r.byCat[c].ok} / ${r.byCat[c].total}</td></tr>`).join('') + '</table>' : '';
+  $('review').innerHTML = r.review.map((q, i) => `<div class="rv">
+      <div class="muted">第 ${i + 1} 題・${q.ok ? '<span class="ok">答對</span>' : '<span class="bad">答錯</span>'}</div>
+      <div style="font-weight:600">${esc(q.stem)}</div>
+      ${q.opts.map((o, k) => `<div class="o${k === q.correct ? ' ok' : ''}">${CIRC[k]} ${esc(o)}</div>`).join('')}
+      <div class="muted">你的答案：${q.selected === null ? '未作答' : CIRC[q.selected] + ' ' + esc(q.opts[q.selected])}</div></div>`).join('');
+}
+$('rBack').onclick = () => { Q = null; switchStu('stuExams'); };
+
+async function loadResults() {
+  const box = $('resultList');
+  box.innerHTML = '<span class="muted">載入中…</span>';
+  try {
+    const rows = await api('myResults', TOKEN);
+    box.innerHTML = rows.length ? '<table><tr><th>考試</th><th>次數</th><th>交卷時間</th><th>分數</th><th>答對</th></tr>' +
+      rows.map(r => `<tr><td>${esc(r.exam)}</td><td>第 ${r.no} 次</td><td>${esc(r.time)}</td><td><b>${r.score}</b></td><td>${r.correct} / ${r.total}</td></tr>`).join('') + '</table>'
+      : '<p class="muted">尚無成績紀錄。</p>';
+  } catch (e) { box.innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
+}
+
+$('btnPw').onclick = async () => {
+  try {
+    await api('changeStudentPassword', TOKEN, $('oldPw').value, $('newPw').value);
+    setMsg('pwMsg', '密碼已更新', false);
+    $('oldPw').value = ''; $('newPw').value = '';
+  } catch (e) { setMsg('pwMsg', e.message); }
+};
+
+/* ---------- 老師 ---------- */
+$('btnTPw').onclick = async () => {
+  const a = $('tNewPw').value, b = $('tNewPw2').value;
+  if (a !== b) { setMsg('tPwMsg', '兩次輸入的新密碼不一致'); return; }
+  try {
+    await api('changeTeacherPassword', TOKEN, $('tOldPw').value, a);
+    setMsg('tPwMsg', '老師密碼已更新，下次請用新密碼登入', false);
+    $('tOldPw').value = ''; $('tNewPw').value = ''; $('tNewPw2').value = '';
+  } catch (e) { setMsg('tPwMsg', e.message); }
+};
+function switchTea(v) {
+  document.querySelectorAll('[data-tv]').forEach(b => b.classList.toggle('on', b.dataset.tv === v));
+  ['tStu','tExam','tStat','tPw'].forEach(id => show(id, id === v));
+  if (v === 'tStu') loadStudents();
+  if (v === 'tExam') { loadCats(); loadExamTable(); }
+  if (v === 'tStat') loadExamOptions().then(loadStats);
+}
+document.querySelectorAll('[data-tv]').forEach(b => b.onclick = () => switchTea(b.dataset.tv));
+
+async function loadStudents() {
+  try {
+    const list = await api('listStudents', TOKEN);
+    $('stuList').innerHTML = list.length ? '<table><tr><th>學號</th><th>姓名</th><th>重設密碼</th></tr>' +
+      list.map(s => `<tr><td>${esc(s.sid)}</td><td>${esc(s.name)}</td>
+        <td><input type="text" placeholder="新密碼（≥6 碼）" data-pw="${esc(s.sid)}" style="width:180px"> <button data-reset="${esc(s.sid)}">重設</button></td></tr>`).join('') + '</table>'
+      : '<p class="muted">尚未匯入學生。</p>';
+    $('stuList').querySelectorAll('[data-reset]').forEach(b => b.onclick = async () => {
+      const sid = b.dataset.reset;
+      const pw = $('stuList').querySelector(`[data-pw="${CSS.escape(sid)}"]`).value;
+      try { await api('resetStudentPassword', TOKEN, sid, pw); b.textContent = '已重設'; } catch (e) { setMsg('impMsg', e.message); }
+    });
+  } catch (e) { setMsg('impMsg', e.message); }
+}
+$('btnImport').onclick = async () => {
+  try {
+    const r = await api('importStudents', TOKEN, $('stuText').value);
+    $('impMsg').innerHTML = `新增 ${r.added} 位` + (r.skipped.length ? `；略過：${esc(r.skipped.join('、'))}` : '');
+    $('stuText').value = '';
+    loadStudents();
+  } catch (e) { setMsg('impMsg', e.message); }
+};
+
+let CATS = [];
+async function loadCats() {
+  if (!CATS.length) CATS = await api('bankSummary', TOKEN);
+  $('catSetup').innerHTML = CATS.map((c, i) =>
+    `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
+      <span style="flex:1">${esc(c.name)} <span class="muted">${esc(c.subject)}・可出 ${c.pool} 題</span></span>
+      <input type="number" min="0" max="${c.pool}" value="0" data-cat="${i}" style="width:84px"></div>`).join('');
+  $('catSetup').querySelectorAll('[data-cat]').forEach(inp => inp.oninput = updateTotal);
+  updateTotal();
+}
+function updateTotal() {
+  let t = 0;
+  $('catSetup').querySelectorAll('[data-cat]').forEach(inp => { t += Number(inp.value) || 0; });
+  $('exTotal').textContent = `本考試共 ${t} 題`;
+}
+$('btnCreate').onclick = async () => {
+  const cats = {};
+  $('catSetup').querySelectorAll('[data-cat]').forEach(inp => {
+    const n = Number(inp.value) || 0;
+    if (n > 0) cats[CATS[Number(inp.dataset.cat)].code] = n;
+  });
+  try {
+    await api('createExam', TOKEN, { name: $('exName').value, cats: cats, attempts: Number($('exAttempts').value) || 1 });
+    setMsg('exMsg', '考試已建立並開放', false);
+    $('exName').value = '';
+    loadExamTable();
+  } catch (e) { setMsg('exMsg', e.message); }
+};
+async function loadExamTable() {
+  try {
+    const list = await api('listExams', TOKEN);
+    $('examTable').innerHTML = list.length ? '<table><tr><th>考試</th><th>次數上限</th><th>已交卷</th><th>平均分</th><th>狀態</th></tr>' +
+      list.map(e => `<tr><td>${esc(e.name)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
+        <td><button data-open="${esc(e.id)}" data-on="${e.open ? 0 : 1}">${e.open ? '關閉' : '開放'}</button></td></tr>`).join('') + '</table>'
+      : '<p class="muted">尚未建立考試。</p>';
+    $('examTable').querySelectorAll('[data-open]').forEach(b => b.onclick = async () => {
+      try { await api('setExamOpen', TOKEN, b.dataset.open, b.dataset.on === '1'); loadExamTable(); } catch (e) { setMsg('exMsg', e.message); }
+    });
+  } catch (e) { setMsg('exMsg', e.message); }
+}
+
+async function loadExamOptions() {
+  const sel = $('statExam');
+  const keep = sel.value;
+  const list = await api('listExams', TOKEN);
+  sel.innerHTML = '<option value="">全部考試</option>' + list.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
+  sel.value = keep;
+}
+$('btnStat').onclick = () => loadStats();
+$('statExam').onchange = () => loadStats();
+async function loadStats() {
+  $('statMsg').textContent = '';
+  try {
+    const s = await api('stats', TOKEN, $('statExam').value);
+    $('attTable').innerHTML = s.attempts.length ? '<table><tr><th>學號</th><th>姓名</th><th>考試</th><th>次數</th><th>交卷時間</th><th>分數</th><th>答對</th></tr>' +
+      s.attempts.map(a => `<tr><td>${esc(a.sid)}</td><td>${esc(a.name)}</td><td>${esc(a.exam)}</td><td>${a.no}</td><td>${esc(a.time)}</td><td><b>${a.score}</b></td><td>${a.correct} / ${a.total}</td></tr>`).join('') + '</table>'
+      : '<p class="muted">尚無作答紀錄。</p>';
+    $('catTable').innerHTML = s.categories.length ? '<table><tr><th>分類</th><th>平均正確率</th><th>作答次數</th></tr>' +
+      s.categories.map(c => `<tr><td>${esc(c.cat)}</td><td>${c.avg}%</td><td>${c.n}</td></tr>`).join('') + '</table>' : '';
+    $('qTable').innerHTML = s.questions.length ? '<table><tr><th>題目</th><th>分類</th><th>作答</th><th>正確率</th></tr>' +
+      s.questions.slice(0, 25).map(q => `<tr><td>${esc(q.stem)}</td><td>${esc(q.cat)}</td><td>${q.total}</td><td>${q.rate}%</td></tr>`).join('') + '</table>' : '';
+    $('csvBox').value = s.csv;
+  } catch (e) { setMsg('statMsg', e.message); }
+}
+$('btnCopy').onclick = () => {
+  const box = $('csvBox');
+  box.select();
+  try { document.execCommand('copy'); setMsg('statMsg', '已複製', false); }
+  catch (e) { setMsg('statMsg', '無法自動複製，請手動選取內容後按 Ctrl+C'); }
+};
+
+show('login', true); show('student', false); show('teacher', false); show('logout', false);
+</script>
+</body>
+</html>
