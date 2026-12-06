@@ -77,19 +77,12 @@ th{color:var(--mut);font-weight:600}
   <div class="tabs">
     <button class="nav on" data-sv="stuExams">考試</button>
     <button class="nav" data-sv="stuResults">我的成績</button>
-    <button class="nav" data-sv="stuPw">修改密碼</button>
   </div>
   <div id="stuExams" class="card">
     <div id="examList"></div>
   </div>
   <div id="stuResults" class="card hidden">
     <div id="resultList"></div>
-  </div>
-  <div id="stuPw" class="card hidden" style="max-width:420px">
-    <div class="row"><label>原密碼</label><input id="oldPw" type="password"></div>
-    <div class="row" style="margin-top:8px"><label>新密碼（至少 6 碼）</label><input id="newPw" type="password"></div>
-    <div class="row" style="margin-top:12px"><span></span><button class="primary" id="btnPw">更新密碼</button></div>
-    <p id="pwMsg" class="msg"></p>
   </div>
 
   <!-- 作答 -->
@@ -242,7 +235,7 @@ function quizOff() { show('quiz', false); show('result', false); }
 /* ---------- 學生：考試 ---------- */
 function switchStu(v) {
   document.querySelectorAll('[data-sv]').forEach(b => b.classList.toggle('on', b.dataset.sv === v));
-  ['stuExams','stuResults','stuPw'].forEach(id => show(id, id === v));
+  ['stuExams','stuResults'].forEach(id => show(id, id === v));
   quizOff();
   if (v === 'stuExams') loadExams();
   if (v === 'stuResults') loadResults();
@@ -258,9 +251,9 @@ async function loadExams() {
     list.innerHTML = '<table><tr><th>考試</th><th>題數</th><th>作答次數</th><th></th></tr>' +
       exams.map(e => {
         const left = e.maxAttempts - e.used;
-        const btn = e.inProgress ? '繼續作答' : (left > 0 ? '開始作答' : '已完成');
+        const btn = left <= 0 ? '停止作答' : (e.inProgress ? '繼續作答' : '開始作答');
         return `<tr><td>${esc(e.name)}</td><td>${e.count}</td><td>${e.used} / ${e.maxAttempts}</td>
-          <td><button class="primary" data-start="${esc(e.id)}" ${(!e.inProgress && left <= 0) ? 'disabled' : ''}>${btn}</button></td></tr>`;
+          <td><button class="primary" data-start="${esc(e.id)}" ${left <= 0 ? 'disabled' : ''}>${btn}</button></td></tr>`;
       }).join('') + '</table>';
     list.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startExam(b.dataset.start, b));
   } catch (e) { list.innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
@@ -273,7 +266,7 @@ async function startExam(id, btn) {
     const r = await api('startExam', TOKEN, id);
     Q = { attemptId: r.attemptId, items: r.questions, i: 0, sel: {} };
     document.querySelectorAll('[data-sv]').forEach(b => b.classList.remove('on'));
-    ['stuExams','stuResults','stuPw','result'].forEach(x => show(x, false));
+    ['stuExams','stuResults','result'].forEach(x => show(x, false));
     show('quiz', true);
     $('quizMsg').textContent = '';
     renderQ();
@@ -354,13 +347,6 @@ async function loadResults() {
   } catch (e) { box.innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
 }
 
-$('btnPw').onclick = async () => {
-  try {
-    await api('changeStudentPassword', TOKEN, $('oldPw').value, $('newPw').value);
-    setMsg('pwMsg', '密碼已更新', false);
-    $('oldPw').value = ''; $('newPw').value = '';
-  } catch (e) { setMsg('pwMsg', e.message); }
-};
 
 /* ---------- 老師 ---------- */
 $('btnTPw').onclick = async () => {

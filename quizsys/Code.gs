@@ -198,16 +198,6 @@ function loginStudent(sid, pw) {
   const name = String(st['姓名']);
   return { token: newSession_({ role: 'student', sid: sid, name: name }), name: name };
 }
-function changeStudentPassword(token, oldPw, newPw) {
-  const me = session_(token, 'student');
-  const t = table_(SHEET.STU);
-  const st = t.rows.find(r => sid_(r['學號']) === me.sid);
-  if (!st || hash_(String(oldPw || ''), String(st['鹽'])) !== String(st['密碼雜湊'])) throw new Error('原密碼錯誤');
-  if (String(newPw || '').length < 6) throw new Error('新密碼至少 6 碼');
-  const salt = Utilities.getUuid();
-  updateRow_(SHEET.STU, st._row, t.head, { '密碼雜湊': hash_(String(newPw), salt), '鹽': salt });
-  return '密碼已更新';
-}
 
 /* ============ 學生管理（教師） ============ */
 // 每行格式：學號,姓名,初始密碼（逗號、全形逗號或 Tab 分隔）
@@ -306,11 +296,13 @@ function listExamsForStudent(token) {
       const spec = JSON.parse(String(e['分類規格']));
       const count = Object.keys(spec).reduce((s, k) => s + spec[k], 0);
       const done = attemptsSubmitted_(String(e['考試ID']), me.sid);
-      const inProg = table_(SHEET.ATT).rows.some(a =>
+      const maxA = Number(e['可作答次數']);
+      // 次數用完後一律停止作答，即使有殘留的「作答中」紀錄也不能再進入
+      const inProg = done < maxA && table_(SHEET.ATT).rows.some(a =>
         String(a['考試ID']) === String(e['考試ID']) && attSid_(a['學號'], me.sid) && a['狀態'] === '作答中');
       return {
         id: String(e['考試ID']), name: String(e['名稱']), count: count,
-        maxAttempts: Number(e['可作答次數']), used: done, inProgress: inProg
+        maxAttempts: maxA, used: done, inProgress: inProg
       };
     });
 }
@@ -323,12 +315,12 @@ function startExam(token, examId) {
   if (String(exam['開放']).toUpperCase() !== 'Y') throw new Error('此考試目前未開放');
 
   const mine = table_(SHEET.ATT).rows.filter(a => String(a['考試ID']) === examId && attSid_(a['學號'], me.sid));
+  const done = mine.filter(a => a['狀態'] === '已交卷').length;
+  if (done >= Number(exam['可作答次數'])) throw new Error('已達作答次數上限');
   const inProg = mine.find(a => a['狀態'] === '作答中');
   if (inProg) {
     return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))) };
   }
-  const done = mine.filter(a => a['狀態'] === '已交卷').length;
-  if (done >= Number(exam['可作答次數'])) throw new Error('已達作答次數上限');
 
   const spec = JSON.parse(String(exam['分類規格']));
   const pool = pool_();
