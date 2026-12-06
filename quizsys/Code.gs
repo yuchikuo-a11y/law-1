@@ -97,6 +97,12 @@ function shuffle_(a) {
   return r;
 }
 function sid_(s) { return String(s == null ? '' : s).trim(); }
+// 作答紀錄的學號比對：舊資料可能把 00000 存成 0，所以純數字時以數值相等比對
+function attSid_(stored, sid) {
+  const a = sid_(stored);
+  if (a === sid) return true;
+  return /^\d+$/.test(a) && /^\d+$/.test(sid) && Number(a) === Number(sid);
+}
 function csvCell_(v) {
   const s = String(v == null ? '' : v);
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -266,7 +272,7 @@ function createExam(token, spec) {
 }
 function attemptsSubmitted_(examId, sid) {
   return table_(SHEET.ATT).rows.filter(r =>
-    String(r['考試ID']) === examId && sid_(r['學號']) === sid && r['狀態'] === '已交卷').length;
+    String(r['考試ID']) === examId && attSid_(r['學號'], sid) && r['狀態'] === '已交卷').length;
 }
 function listExams(token) {
   session_(token, 'teacher');
@@ -301,7 +307,7 @@ function listExamsForStudent(token) {
       const count = Object.keys(spec).reduce((s, k) => s + spec[k], 0);
       const done = attemptsSubmitted_(String(e['考試ID']), me.sid);
       const inProg = table_(SHEET.ATT).rows.some(a =>
-        String(a['考試ID']) === String(e['考試ID']) && sid_(a['學號']) === me.sid && a['狀態'] === '作答中');
+        String(a['考試ID']) === String(e['考試ID']) && attSid_(a['學號'], me.sid) && a['狀態'] === '作答中');
       return {
         id: String(e['考試ID']), name: String(e['名稱']), count: count,
         maxAttempts: Number(e['可作答次數']), used: done, inProgress: inProg
@@ -316,7 +322,7 @@ function startExam(token, examId) {
   if (!exam) throw new Error('找不到考試');
   if (String(exam['開放']).toUpperCase() !== 'Y') throw new Error('此考試目前未開放');
 
-  const mine = table_(SHEET.ATT).rows.filter(a => String(a['考試ID']) === examId && sid_(a['學號']) === me.sid);
+  const mine = table_(SHEET.ATT).rows.filter(a => String(a['考試ID']) === examId && attSid_(a['學號'], me.sid));
   const inProg = mine.find(a => a['狀態'] === '作答中');
   if (inProg) {
     return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))) };
@@ -357,7 +363,7 @@ function submitExam(token, attemptId, answers) {
   const me = session_(token, 'student');
   const t = table_(SHEET.ATT);
   const att = t.rows.find(a => String(a['作答ID']) === String(attemptId));
-  if (!att || sid_(att['學號']) !== me.sid) throw new Error('找不到作答紀錄');
+  if (!att || !attSid_(att['學號'], me.sid)) throw new Error('找不到作答紀錄');
   if (att['狀態'] !== '作答中') throw new Error('此次作答已交卷');
 
   const key = JSON.parse(String(att['題目JSON']));
@@ -394,7 +400,7 @@ function myResults(token) {
   const exams = {};
   table_(SHEET.EXAM).rows.forEach(e => { exams[String(e['考試ID'])] = String(e['名稱']); });
   return table_(SHEET.ATT).rows
-    .filter(a => sid_(a['學號']) === me.sid && a['狀態'] === '已交卷')
+    .filter(a => attSid_(a['學號'], me.sid) && a['狀態'] === '已交卷')
     .map(a => ({
       attemptId: String(a['作答ID']), exam: exams[String(a['考試ID'])] || '',
       no: Number(a['次數序']), time: String(a['交卷時間']), score: Number(a['分數']),
