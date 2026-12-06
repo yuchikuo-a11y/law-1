@@ -36,8 +36,9 @@ function setup() {
     stuSh.appendRow(['00000', '預設學生', hash_('00000', dsalt), dsalt, nowStr_()]);
   }
   getSheet_(SHEET.EXAM, HEAD.EXAM);
-  getSheet_(SHEET.ATT, HEAD.ATT);
-  getSheet_(SHEET.ITEM, HEAD.ITEM);
+  // 作答、逐題的學號欄（C 欄）也要是文字格式，否則 00000 會被存成 0，之後比對失敗
+  getSheet_(SHEET.ATT, HEAD.ATT).getRange('C:C').setNumberFormat('@');
+  getSheet_(SHEET.ITEM, HEAD.ITEM).getRange('C:C').setNumberFormat('@');
   return '設定完成';
 }
 
