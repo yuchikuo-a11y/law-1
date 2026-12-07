@@ -143,7 +143,18 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
   </div>
 
   <div id="tStu" class="card">
-    <h3 style="margin-top:0">匯入學生</h3>
+    <h3 style="margin-top:0">新增學生</h3>
+    <div class="row"><label>學號</label><input id="nsSid" style="flex:1" placeholder="例如 A001"></div>
+    <div class="row" style="margin-top:8px"><label>姓名</label><input id="nsName" style="flex:1"></div>
+    <div class="row" style="margin-top:8px"><label>初始密碼</label><input id="nsPw" type="text" style="flex:1" placeholder="至少 6 碼"></div>
+    <div class="row" style="margin-top:10px"><span id="addMsg" class="muted"></span><button class="primary" id="btnAddStu">新增</button></div>
+
+    <h3>密碼設定</h3>
+    <p class="muted">可以為全體學生設定相同密碼；個別學生的密碼請在下方名單中單獨重設。</p>
+    <div class="row"><label>全體相同密碼</label><input id="allPw" type="text" style="flex:1" placeholder="至少 6 碼"></div>
+    <div class="row" style="margin-top:10px"><span id="allPwMsg" class="muted"></span><button id="btnAllPw">套用到全部學生</button></div>
+
+    <h3>匯入學生</h3>
     <p class="muted">每行一位：<code>學號,姓名,初始密碼</code>（逗號、全形逗號或 Tab 皆可；密碼至少 6 碼）。已存在的學號會略過。</p>
     <textarea id="stuText" placeholder="A001,王小明,pw123456"></textarea>
     <div class="row" style="margin-top:8px"><span id="impMsg" class="muted"></span><button class="primary" id="btnImport">匯入</button></div>
@@ -381,17 +392,47 @@ document.querySelectorAll('[data-tv]').forEach(b => b.onclick = () => switchTea(
 async function loadStudents() {
   try {
     const list = await api('listStudents', TOKEN);
-    $('stuList').innerHTML = list.length ? '<table><tr><th>學號</th><th>姓名</th><th>重設密碼</th></tr>' +
+    const box = $('stuList');
+    box.innerHTML = list.length ? '<table><tr><th>學號</th><th>姓名</th><th>重設密碼</th><th></th></tr>' +
       list.map(s => `<tr><td>${esc(s.sid)}</td><td>${esc(s.name)}</td>
-        <td><input type="text" placeholder="新密碼（≥6 碼）" data-pw="${esc(s.sid)}" style="width:180px"> <button data-reset="${esc(s.sid)}">重設</button></td></tr>`).join('') + '</table>'
+        <td><input type="text" placeholder="新密碼（≥6 碼）" data-pw="${esc(s.sid)}" style="width:160px"> <button data-reset="${esc(s.sid)}">重設</button></td>
+        <td style="white-space:nowrap">
+          <button data-del="${esc(s.sid)}">刪除</button>
+          <span data-confirm="${esc(s.sid)}" class="hidden" style="color:var(--bad)">確定刪除？
+            <button data-delok="${esc(s.sid)}" style="color:var(--bad)">確定</button>
+            <button data-delcancel="${esc(s.sid)}">取消</button></span>
+        </td></tr>`).join('') + '</table>'
       : '<p class="muted">尚未匯入學生。</p>';
-    $('stuList').querySelectorAll('[data-reset]').forEach(b => b.onclick = async () => {
+    box.querySelectorAll('[data-reset]').forEach(b => b.onclick = async () => {
       const sid = b.dataset.reset;
-      const pw = $('stuList').querySelector(`[data-pw="${CSS.escape(sid)}"]`).value;
+      const pw = box.querySelector(`[data-pw="${CSS.escape(sid)}"]`).value;
       try { await api('resetStudentPassword', TOKEN, sid, pw); b.textContent = '已重設'; } catch (e) { setMsg('impMsg', e.message); }
+    });
+    box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+      b.classList.add('hidden');
+      box.querySelector(`[data-confirm="${CSS.escape(b.dataset.del)}"]`).classList.remove('hidden');
+    });
+    box.querySelectorAll('[data-delcancel]').forEach(b => b.onclick = () => loadStudents());
+    box.querySelectorAll('[data-delok]').forEach(b => b.onclick = async () => {
+      try { await api('deleteStudent', TOKEN, b.dataset.delok); loadStudents(); } catch (e) { setMsg('impMsg', e.message); }
     });
   } catch (e) { setMsg('impMsg', e.message); }
 }
+$('btnAddStu').onclick = async () => {
+  try {
+    await api('addStudent', TOKEN, $('nsSid').value, $('nsName').value, $('nsPw').value);
+    setMsg('addMsg', '已新增', false);
+    $('nsSid').value = ''; $('nsName').value = ''; $('nsPw').value = '';
+    loadStudents();
+  } catch (e) { setMsg('addMsg', e.message); }
+};
+$('btnAllPw').onclick = async () => {
+  try {
+    const n = await api('setAllStudentPasswords', TOKEN, $('allPw').value);
+    setMsg('allPwMsg', `已將 ${n} 位學生的密碼設為相同密碼`, false);
+    $('allPw').value = '';
+  } catch (e) { setMsg('allPwMsg', e.message); }
+};
 $('btnImport').onclick = async () => {
   try {
     const r = await api('importStudents', TOKEN, $('stuText').value);
@@ -407,7 +448,7 @@ async function loadCats() {
   $('catSetup').innerHTML = CATS.map((c, i) =>
     `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
       <span style="flex:1">${esc(c.name)} <span class="muted">${esc(c.subject)}・可出 ${c.pool} 題</span></span>
-      <input type="number" min="0" max="${c.pool}" value="0" data-cat="${i}" style="width:84px"></div>`).join('');
+      <input type="number" min="0" max="${c.pool}" value="${Math.min(10, c.pool)}" data-cat="${i}" style="width:84px"></div>`).join('');
   $('catSetup').querySelectorAll('[data-cat]').forEach(inp => inp.oninput = updateTotal);
   updateTotal();
 }

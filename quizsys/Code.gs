@@ -263,6 +263,41 @@ function listStudents(token) {
   session_(token, 'teacher');
   return table_(SHEET.STU).rows.map(r => ({ sid: sid_(r['學號']), name: String(r['姓名']), created: String(r['建立時間'] || '') }));
 }
+// 單一新增學生（老師端）
+function addStudent(token, sid, name, pw) {
+  session_(token, 'teacher');
+  sid = sid_(sid); name = String(name || '').trim(); pw = String(pw || '');
+  if (!sid || !name) throw new Error('請輸入學號與姓名');
+  if (pw.length < 6) throw new Error('密碼至少 6 碼');
+  const t = table_(SHEET.STU);
+  if (t.rows.some(r => sid_(r['學號']) === sid)) throw new Error('學號 ' + sid + ' 已存在');
+  const sh = getSheet_(SHEET.STU, HEAD.STU);
+  sh.getRange('A:A').setNumberFormat('@');
+  const salt = Utilities.getUuid();
+  sh.appendRow([sid, name, hash_(pw, salt), salt, nowStr_()]);
+  return '已新增';
+}
+// 刪除學生帳號（不刪除既有的作答紀錄，以保留成績統計）
+function deleteStudent(token, sid) {
+  session_(token, 'teacher');
+  const t = table_(SHEET.STU);
+  const st = t.rows.find(r => sid_(r['學號']) === sid_(sid));
+  if (!st) throw new Error('找不到此學生');
+  ss_().getSheetByName(SHEET.STU).deleteRow(st._row);
+  return '已刪除';
+}
+// 全體學生設定相同密碼
+function setAllStudentPasswords(token, pw) {
+  session_(token, 'teacher');
+  pw = String(pw || '');
+  if (pw.length < 6) throw new Error('密碼至少 6 碼');
+  const t = table_(SHEET.STU);
+  t.rows.forEach(st => {
+    const salt = Utilities.getUuid();
+    updateRow_(SHEET.STU, st._row, t.head, { '密碼雜湊': hash_(pw, salt), '鹽': salt });
+  });
+  return t.rows.length;
+}
 function resetStudentPassword(token, sid, newPw) {
   session_(token, 'teacher');
   if (String(newPw || '').length < 6) throw new Error('密碼至少 6 碼');
