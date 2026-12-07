@@ -95,6 +95,7 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
   <!-- 作答 -->
   <div id="quiz" class="hidden">
     <div class="card">
+      <div class="row" style="margin-bottom:6px"><span id="nowText" class="muted"></span><span id="cdText" style="font-weight:600;font-variant-numeric:tabular-nums"></span></div>
       <div class="row"><span id="progText" class="muted"></span><span id="catText" class="muted"></span></div>
       <div class="bar" style="margin:8px 0 14px"><div id="bar" style="width:0"></div></div>
       <div id="stem" style="font-size:1.08em;font-weight:600"></div>
@@ -286,7 +287,8 @@ async function startExam(id, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api('startExam', TOKEN, id);
-    Q = { attemptId: r.attemptId, items: r.questions, i: 0, sel: {} };
+    Q = { attemptId: r.attemptId, items: r.questions, i: 0, sel: {}, timer: null, endMs: null, offset: 0, auto: false };
+    startClock(r.timing);
     document.querySelectorAll('[data-sv]').forEach(b => b.classList.remove('on'));
     ['stuExams','stuResults','result'].forEach(x => show(x, false));
     show('quiz', true);
@@ -316,7 +318,44 @@ $('opts').addEventListener('click', e => {
   const el = e.target.closest('.opt'); if (!el || !Q) return;
   Q.sel[Q.items[Q.i].id] = Number(el.dataset.k);
   renderQ();
+  api('saveAnswers', TOKEN, Q.attemptId, Q.sel).catch(() => {});
 });
+
+// 時鐘與倒數：以伺服器時間校正；時間到自動交卷
+const TPE = 'Asia/Taipei';
+function parseTpe_(s) { return Date.parse(String(s).replace(' ', 'T') + '+08:00'); }
+function fmtNow_(ms) {
+  return new Date(ms).toLocaleString('zh-TW', { timeZone: TPE, hour12: false,
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+function fmtLeft_(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
+  const p = n => String(n).padStart(2, '0');
+  return (h ? h + ':' : '') + p(m) + ':' + p(sec);
+}
+function startClock(timing) {
+  if (!Q) return;
+  const serverNow = timing && timing.nowAt ? parseTpe_(timing.nowAt) : Date.now();
+  Q.offset = serverNow - Date.now();
+  Q.endMs = timing && timing.endAt ? parseTpe_(timing.endAt) : null;
+  const tick = () => {
+    if (!Q) return;
+    const nowMs = Date.now() + Q.offset;
+    $('nowText').textContent = '現在時間　' + fmtNow_(nowMs);
+    if (Q.endMs === null) { $('cdText').textContent = '不限時'; return; }
+    const left = Q.endMs - nowMs;
+    if (left <= 0) {
+      clearInterval(Q.timer);
+      $('cdText').textContent = '剩餘 00:00';
+      if (!Q.auto) { Q.auto = true; submitNow(true); }
+      return;
+    }
+    $('cdText').textContent = '剩餘 ' + fmtLeft_(left);
+  };
+  tick();
+  Q.timer = setInterval(tick, 1000);
+}
 $('qgrid').addEventListener('click', e => {
   const b = e.target.closest('button[data-j]'); if (!b || !Q) return;
   Q.i = Number(b.dataset.j); renderQ();
@@ -333,11 +372,13 @@ $('qSubmit').onclick = () => {
 $('pendBack').onclick = () => show('pending', false);
 $('pendGo').onclick = () => submitNow();
 
-async function submitNow() {
+async function submitNow(auto) {
   show('pending', false);
+  if (Q) { clearInterval(Q.timer); Q.auto = true; }
   $('qSubmit').disabled = true;
   try {
     const r = await api('submitExam', TOKEN, Q.attemptId, Q.sel);
+    r.auto = !!auto;
     renderResult(r);
   } catch (e) {
     setMsg('quizMsg', e.message);
@@ -346,6 +387,9 @@ async function submitNow() {
 
 function renderResult(r) {
   show('quiz', false); show('result', true);
+  if (Q) clearInterval(Q.timer);
+  Q = null;
+  $('score').previousElementSibling && ($('score').previousElementSibling.textContent = r.auto ? '時間到，已自動交卷' : '作答結果');
   $('score').innerHTML = `${r.correct} / ${r.total} 題答對　<span class="${r.score >= 60 ? 'ok' : 'bad'}">${r.score} 分</span>`;
   const cats = Object.keys(r.byCat);
   $('byCat').innerHTML = cats.length ? '<table><tr><th>分類</th><th>答對／題數</th></tr>' +

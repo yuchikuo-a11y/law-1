@@ -400,8 +400,23 @@ function setExamOpen(token, examId, open) {
 }
 
 /* ============ 學生考試 ============ */
+// 考試結束後，仍在「作答中」的紀錄依已保存的答案自動交卷
+function autoSubmitExpired_(me) {
+  const now = nowStr_();
+  const exams = {};
+  table_(SHEET.EXAM).rows.forEach(e => { exams[String(e['考試ID'])] = e; });
+  table_(SHEET.ATT).rows.forEach(a => {
+    if (a['狀態'] !== '作答中' || !attSid_(a['學號'], me.sid)) return;
+    const ex = exams[String(a['考試ID'])];
+    const end = ex ? timeStr_(ex['結束時間']) : '';
+    if (end && now > end) {
+      try { gradeAttempt_(me, String(a['作答ID']), null); } catch (e) { /* 忽略單筆錯誤 */ }
+    }
+  });
+}
 function listExamsForStudent(token) {
   const me = session_(token, 'student');
+  autoSubmitExpired_(me);
   return table_(SHEET.EXAM).rows
     .filter(e => String(e['開放']).toUpperCase() === 'Y')
     .map(e => {
@@ -432,7 +447,7 @@ function startExam(token, examId) {
   if (done >= Number(exam['可作答次數'])) throw new Error('已達作答次數上限');
   const inProg = mine.find(a => a['狀態'] === '作答中');
   if (inProg) {
-    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))) };
+    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))), timing: timingOf_(exam) };
   }
   const win = examWindow_(exam);
   if (win) throw new Error('此考試' + win);
@@ -459,22 +474,42 @@ function startExam(token, examId) {
     attId, examId, me.sid, me.name, done + 1, nowStr_(), '', '作答中',
     JSON.stringify(key), '', '', '', key.length
   ]);
-  return { attemptId: attId, questions: publicQs_(key) };
+  return { attemptId: attId, questions: publicQs_(key), timing: timingOf_(exam) };
+}
+// 伺服器現在時間與考試結束時間，供前端倒數（以伺服器時間為準，避免本機時間不準）
+function timingOf_(exam) {
+  return { nowAt: nowStr_(), endAt: timeStr_(exam['結束時間']) };
 }
 function publicQs_(key) {
   return key.map(q => ({ id: q.id, cat: q.cat, stem: q.stem, opts: q.opts }));
 }
 
+// 作答過程中即時保存答案，時間到或瀏覽器關閉時仍可依此評分
+function saveAnswers(token, attemptId, answers) {
+  const me = session_(token, 'student');
+  const t = table_(SHEET.ATT);
+  const att = t.rows.find(a => String(a['作答ID']) === String(attemptId));
+  if (!att || !attSid_(att['學號'], me.sid)) throw new Error('找不到作答紀錄');
+  if (att['狀態'] !== '作答中') return 'closed';
+  updateRow_(SHEET.ATT, att._row, t.head, { '作答JSON': JSON.stringify(answers || {}) });
+  return 'saved';
+}
+
 // answers: {題目ID: 顯示的選項序號 0–3}
 function submitExam(token, attemptId, answers) {
   const me = session_(token, 'student');
+  return gradeAttempt_(me, attemptId, answers);
+}
+function gradeAttempt_(me, attemptId, answers) {
   const t = table_(SHEET.ATT);
   const att = t.rows.find(a => String(a['作答ID']) === String(attemptId));
   if (!att || !attSid_(att['學號'], me.sid)) throw new Error('找不到作答紀錄');
   if (att['狀態'] !== '作答中') throw new Error('此次作答已交卷');
 
   const key = JSON.parse(String(att['題目JSON']));
-  const ans = answers || {};
+  let saved = {};
+  try { saved = JSON.parse(String(att['作答JSON'] || '{}')) || {}; } catch (e) { saved = {}; }
+  const ans = (answers && Object.keys(answers).length) ? answers : saved;
   let correct = 0;
   const byCat = {};
   const itemRows = [];
@@ -504,6 +539,7 @@ function submitExam(token, attemptId, answers) {
 
 function myResults(token) {
   const me = session_(token, 'student');
+  autoSubmitExpired_(me);
   const exams = {};
   table_(SHEET.EXAM).rows.forEach(e => { exams[String(e['考試ID'])] = String(e['名稱']); });
   return table_(SHEET.ATT).rows
