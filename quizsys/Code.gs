@@ -357,6 +357,21 @@ function listExams(token) {
     };
   });
 }
+// 修改既有考試的開始／結束時間；兩者皆留空＝不限時間
+function setExamTime(token, examId, start, end) {
+  session_(token, 'teacher');
+  const st = normTime_(start), en = normTime_(end);
+  if (st && en && en <= st) throw new Error('結束時間必須晚於開始時間');
+  const t = table_(SHEET.EXAM);
+  const ex = t.rows.find(r => String(r['考試ID']) === String(examId));
+  if (!ex) throw new Error('找不到考試');
+  ensureHeaders_(ss_().getSheetByName(SHEET.EXAM), HEAD.EXAM);
+  const t2 = table_(SHEET.EXAM);
+  const row = t2.rows.find(r => String(r['考試ID']) === String(examId));
+  textCols_(ss_().getSheetByName(SHEET.EXAM), ['開始時間', '結束時間']);
+  updateRow_(SHEET.EXAM, row._row, t2.head, { '開始時間': st, '結束時間': en });
+  return '已更新';
+}
 // 刪除考試：連同該考試的作答與逐題紀錄一併刪除（需先在前端確認）
 function deleteExam(token, examId) {
   session_(token, 'teacher');

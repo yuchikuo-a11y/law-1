@@ -480,15 +480,41 @@ async function loadExamTable() {
         const state = !e.open ? '已關閉' : (e.timeState || '可作答');
         return `<tr><td>${esc(e.name)}</td><td>${esc(range)}</td><td>${esc(state)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
           <td style="white-space:nowrap">
+            <button data-time="${esc(e.id)}">改時間</button>
             <button data-open="${esc(e.id)}" data-on="${e.open ? 0 : 1}">${e.open ? '關閉' : '開放'}</button>
             <button data-del="${esc(e.id)}">刪除</button>
             <span data-confirm="${esc(e.id)}" class="hidden" style="color:var(--bad)">確定刪除？
               <button data-delok="${esc(e.id)}" style="color:var(--bad)">確定</button>
               <button data-delcancel="${esc(e.id)}">取消</button></span>
+          </td></tr>
+          <tr data-trow="${esc(e.id)}" class="hidden"><td colspan="7" style="background:#fafafa">
+            <div class="row" style="justify-content:flex-start">
+              <label>開始時間</label><input type="datetime-local" data-tstart="${esc(e.id)}" value="${esc(e.start ? e.start.slice(0, 16).replace(' ', 'T') : '')}">
+              <label>結束時間</label><input type="datetime-local" data-tend="${esc(e.id)}" value="${esc(e.end ? e.end.slice(0, 16).replace(' ', 'T') : '')}">
+            </div>
+            <div class="row" style="margin-top:8px">
+              <span class="muted">兩者皆留空＝不限時間</span>
+              <span><button data-tclear="${esc(e.id)}">清除時間</button> <button data-tcancel="${esc(e.id)}">取消</button> <button class="primary" data-tsave="${esc(e.id)}">儲存</button></span>
+            </div>
           </td></tr>`;
       }).join('') + '</table>'
       : '<p class="muted">尚未建立考試。</p>';
     const tbl = $('examTable');
+    tbl.querySelectorAll('[data-time]').forEach(b => b.onclick = () => {
+      tbl.querySelector(`[data-trow="${CSS.escape(b.dataset.time)}"]`).classList.remove('hidden');
+    });
+    tbl.querySelectorAll('[data-tcancel]').forEach(b => b.onclick = () => loadExamTable());
+    tbl.querySelectorAll('[data-tclear]').forEach(b => b.onclick = async () => {
+      try { await api('setExamTime', TOKEN, b.dataset.tclear, '', ''); setMsg('exMsg', '已清除時間（不限時）', false); loadExamTable(); }
+      catch (e) { setMsg('exMsg', e.message); }
+    });
+    tbl.querySelectorAll('[data-tsave]').forEach(b => b.onclick = async () => {
+      const id = b.dataset.tsave;
+      const st = tbl.querySelector(`[data-tstart="${CSS.escape(id)}"]`).value;
+      const en = tbl.querySelector(`[data-tend="${CSS.escape(id)}"]`).value;
+      try { await api('setExamTime', TOKEN, id, st, en); setMsg('exMsg', '時間已更新', false); loadExamTable(); }
+      catch (e) { setMsg('exMsg', e.message); }
+    });
     tbl.querySelectorAll('[data-open]').forEach(b => b.onclick = async () => {
       try { await api('setExamOpen', TOKEN, b.dataset.open, b.dataset.on === '1'); loadExamTable(); } catch (e) { setMsg('exMsg', e.message); }
     });
