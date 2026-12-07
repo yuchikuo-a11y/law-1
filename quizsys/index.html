@@ -48,6 +48,36 @@ th{color:var(--mut);font-weight:500;font-size:.9em}
 .rv .o.ok{color:var(--ok);font-weight:600}
 .big{font-size:1.9em;font-weight:600;letter-spacing:-.01em}
 h3{font-weight:600;font-size:1em;margin:22px 0 6px}
+
+/* ---- 教師端：表單式版面 ---- */
+.page{max-width:820px;margin:0 auto}
+.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;padding:26px 30px 22px;margin-bottom:18px}
+.ttl{font-size:1.2em;font-weight:600;text-align:center;margin:0 0 22px;letter-spacing:.02em}
+.sheet h3{font-size:1em;font-weight:600;margin:0 0 10px}
+.fr{display:grid;grid-template-columns:150px 1fr;gap:14px;align-items:start;margin:16px 0}
+.fr>label{text-align:right;color:#333;padding-top:8px;font-size:.95em}
+.fr>label i{color:#dc2626;font-style:normal;margin-left:3px}
+.fr input,.fr select,.fr textarea{width:100%;max-width:380px}
+.fr select{padding:7px 10px}
+.inl{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.inl input{max-width:240px}
+.inl select{max-width:260px}
+.lnk{color:#2563eb;cursor:pointer;font-size:.92em;white-space:nowrap}
+.lnk:hover{text-decoration:underline}
+.sec{color:#2563eb;font-weight:600;border-bottom:1px solid var(--line);padding:10px 2px 8px;margin:26px 0 4px;cursor:pointer;user-select:none}
+.sec::before{content:"▲";display:inline-block;margin-right:8px;font-size:.75em;color:#111;transition:transform .2s}
+.sec.closed::before{transform:rotate(180deg)}
+.secBody{padding:6px 0 4px 0}
+.hint{color:var(--mut);font-size:.86em;margin-top:4px;line-height:1.5}
+.foot{display:flex;justify-content:flex-end;gap:12px;align-items:center;margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}
+.foot .muted{margin-right:auto}
+.tt{justify-content:center;margin-bottom:24px}
+.tt .nav{font-size:1em;margin:0 10px}
+#catSetup .row{padding:9px 0;border-bottom:1px solid #f1f1f1}
+#catSetup input{width:90px}
+#examTable table,#stuList table,#attTable table,#catTable table,#qTable table{margin-top:4px}
+#tStat textarea{min-height:90px}
+@media (max-width:640px){.fr{grid-template-columns:1fr;gap:6px}.fr>label{text-align:left;padding-top:0}.sheet{padding:20px 18px}}
 </style>
 </head>
 <body>
@@ -127,75 +157,98 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
 
 <!-- 老師 -->
 <section id="teacher" class="hidden">
-  <div class="tabs">
+  <div class="tabs tt">
     <button class="nav on" data-tv="tStu">學生管理</button>
     <button class="nav" data-tv="tExam">考試管理</button>
     <button class="nav" data-tv="tStat">成績統計</button>
     <button class="nav" data-tv="tPw">修改密碼</button>
   </div>
 
-  <div id="tPw" class="card hidden" style="max-width:420px">
-    <h3 style="margin-top:0">修改老師密碼</h3>
-    <div class="row"><label>原密碼</label><input id="tOldPw" type="password" style="flex:1"></div>
-    <div class="row" style="margin-top:8px"><label>新密碼（至少 6 碼）</label><input id="tNewPw" type="password" style="flex:1"></div>
-    <div class="row" style="margin-top:8px"><label>再輸入一次新密碼</label><input id="tNewPw2" type="password" style="flex:1"></div>
-    <div class="row" style="margin-top:12px"><span></span><button class="primary" id="btnTPw">更新密碼</button></div>
-    <p id="tPwMsg" class="msg"></p>
-  </div>
-
-  <div id="tStu" class="card">
-    <h3 style="margin-top:0">新增學生</h3>
-    <div class="row"><label>學號</label><input id="nsSid" style="flex:1" placeholder="例如 A001"></div>
-    <div class="row" style="margin-top:8px"><label>姓名</label><input id="nsName" style="flex:1"></div>
-    <div class="row" style="margin-top:8px"><label>初始密碼</label><input id="nsPw" type="text" style="flex:1" placeholder="至少 6 碼"></div>
-    <div class="row" style="margin-top:10px"><span id="addMsg" class="muted"></span><button class="primary" id="btnAddStu">新增</button></div>
-
-    <h3>密碼設定</h3>
-    <p class="muted">可以為全體學生設定相同密碼；個別學生的密碼請在下方名單中單獨重設。</p>
-    <div class="row"><label>全體相同密碼</label><input id="allPw" type="text" style="flex:1" placeholder="至少 6 碼"></div>
-    <div class="row" style="margin-top:10px"><span id="allPwMsg" class="muted"></span><button id="btnAllPw">套用到全部學生</button></div>
-
-    <h3>匯入學生</h3>
-    <p class="muted">每行一位：<code>學號,姓名,初始密碼</code>（逗號、全形逗號或 Tab 皆可；密碼至少 6 碼）。已存在的學號會略過。</p>
-    <textarea id="stuText" placeholder="A001,王小明,pw123456"></textarea>
-    <div class="row" style="margin-top:8px"><span id="impMsg" class="muted"></span><button class="primary" id="btnImport">匯入</button></div>
-    <h3>學生名單</h3>
-    <div id="stuList"></div>
-  </div>
-
-  <div id="tExam" class="card hidden">
-    <h3 style="margin-top:0">建立考試</h3>
-    <div class="row"><label>考試名稱</label><input id="exName" style="flex:1" placeholder="例如：第一次段考"></div>
-    <div class="row" style="margin-top:8px"><label>每位學生可作答次數</label><input id="exAttempts" type="number" min="1" value="1"></div>
-    <div class="row" style="margin-top:8px"><label>開始時間（留空＝不限）</label><input id="exStart" type="datetime-local"></div>
-    <div class="row" style="margin-top:8px"><label>結束時間（留空＝不限）</label><input id="exEnd" type="datetime-local"></div>
-    <div class="row" style="margin-top:8px"><label>作答時限（分鐘）</label><input id="exMinutes" type="number" min="0" value="60"> <span class="muted">從學生開始作答起算；0＝不限，以結束時間為準</span></div>
-    <p class="muted" style="margin:12px 0 4px">各分類題數（學生每次作答會隨機抽題，選項也會隨機排列）</p>
-    <div id="catSetup"></div>
-    <div class="row" style="margin-top:10px"><span id="exTotal" class="muted"></span><button class="primary" id="btnCreate">建立考試</button></div>
-    <p id="exMsg" class="msg"></p>
-    <h3>考試列表</h3>
-    <div id="examTable"></div>
-  </div>
-
-  <div id="tStat" class="card hidden">
-    <div class="row">
-      <label>考試
-        <select id="statExam"><option value="">全部考試</option></select>
-      </label>
-      <button id="btnStat">重新整理</button>
+  <!-- 學生管理 -->
+  <div id="tStu" class="page">
+    <div class="sheet">
+      <h2 class="ttl">新增學生</h2>
+      <div class="fr"><label>學號<i>*</i></label><div><input id="nsSid" placeholder="例如 A001"></div></div>
+      <div class="fr"><label>姓名<i>*</i></label><div><input id="nsName"></div></div>
+      <div class="fr"><label>初始密碼<i>*</i></label><div><input id="nsPw" placeholder="至少 6 碼"><div class="hint">學生之後無法自行修改，請由老師重設</div></div></div>
+      <div class="foot"><span id="addMsg" class="muted"></span><button class="primary" id="btnAddStu">新增學生</button></div>
     </div>
-    <h3>每位學生的成績紀錄</h3>
-    <div id="attTable"></div>
-    <h3>各分類平均（每次作答的分類正確率平均）</h3>
-    <div id="catTable"></div>
-    <h3>題目正確率（由低到高，前 25 題）</h3>
-    <div id="qTable"></div>
-    <h3>匯出 CSV</h3>
-    <p class="muted">複製下方內容，貼到 Excel 或 Google 試算表即可。</p>
-    <textarea id="csvBox" readonly></textarea>
-    <div class="row" style="margin-top:6px"><span></span><button id="btnCopy">複製 CSV</button></div>
-    <p id="statMsg" class="msg"></p>
+
+    <div class="sheet">
+      <h2 class="ttl">密碼設定</h2>
+      <div class="fr"><label>全體相同密碼<i>*</i></label><div><input id="allPw" placeholder="至少 6 碼"><div class="hint">套用後，所有學生的密碼都會改為此密碼</div></div></div>
+      <div class="foot"><span id="allPwMsg" class="muted"></span><button id="btnAllPw">套用到全部學生</button></div>
+    </div>
+
+    <div class="sheet">
+      <h2 class="ttl">匯入學生</h2>
+      <p class="hint" style="text-align:center">每行一位：學號,姓名,初始密碼（逗號、全形逗號或 Tab 皆可；已存在的學號會略過）</p>
+      <textarea id="stuText" placeholder="A001,王小明,pw123456"></textarea>
+      <div class="foot"><span id="impMsg" class="muted"></span><button class="primary" id="btnImport">匯入</button></div>
+    </div>
+
+    <div class="sheet">
+      <h2 class="ttl">學生名單</h2>
+      <div id="stuList"></div>
+    </div>
+  </div>
+
+  <!-- 考試管理 -->
+  <div id="tExam" class="page hidden">
+    <div class="sheet">
+      <h2 class="ttl">新增測驗</h2>
+      <div class="fr"><label>標題<i>*</i></label><div><input id="exName" placeholder="例如：第一次段考"></div></div>
+
+      <div class="sec">基本設定</div>
+      <div class="secBody">
+        <div class="fr"><label>開始時間</label><div class="inl"><input type="datetime-local" id="exStart"><a class="lnk" id="clrStart">清除</a></div></div>
+        <div class="fr"><label>結束時間</label><div class="inl"><input type="datetime-local" id="exEnd"><a class="lnk" id="clrEnd">清除</a></div></div>
+        <div class="fr"><label>作答時限<i>*</i></label><div><div class="inl"><input type="number" id="exMinutes" min="0" value="60" style="width:110px"><span class="muted">分鐘</span></div><div class="hint">從學生開始作答起算；填 0 表示不限，以結束時間為準</div></div></div>
+        <div class="fr"><label>可作答次數<i>*</i></label><div><input type="number" id="exAttempts" min="1" value="1" style="width:110px"></div></div>
+      </div>
+
+      <div class="sec">出題設定</div>
+      <div class="secBody">
+        <div class="hint" style="margin:0 0 6px">每個分類會隨機抽題，選項順序也會隨機排列</div>
+        <div id="catSetup"></div>
+        <div class="hint" id="exTotal" style="text-align:right;margin-top:8px"></div>
+      </div>
+
+      <div class="foot"><span id="exMsg" class="muted"></span><button class="primary" id="btnCreate">建立測驗</button></div>
+    </div>
+
+    <div class="sheet">
+      <h2 class="ttl">測驗列表</h2>
+      <div id="examTable"></div>
+    </div>
+  </div>
+
+  <!-- 成績統計 -->
+  <div id="tStat" class="page hidden">
+    <div class="sheet">
+      <h2 class="ttl">成績統計</h2>
+      <div class="fr"><label>測驗</label><div class="inl"><select id="statExam"><option value="">全部測驗</option></select><button id="btnStat">重新整理</button></div></div>
+    </div>
+    <div class="sheet"><h3>每位學生的成績紀錄</h3><div id="attTable"></div></div>
+    <div class="sheet"><h3>各分類平均（每次作答的分類正確率平均）</h3><div id="catTable"></div></div>
+    <div class="sheet"><h3>題目正確率（由低到高，前 25 題）</h3><div id="qTable"></div></div>
+    <div class="sheet">
+      <h3>匯出 CSV</h3>
+      <p class="hint">複製下方內容，貼到 Excel 或 Google 試算表即可。</p>
+      <textarea id="csvBox" readonly></textarea>
+      <div class="foot"><span id="statMsg" class="muted"></span><button id="btnCopy">複製 CSV</button></div>
+    </div>
+  </div>
+
+  <!-- 修改密碼（老師） -->
+  <div id="tPw" class="page hidden">
+    <div class="sheet">
+      <h2 class="ttl">修改老師密碼</h2>
+      <div class="fr"><label>原密碼<i>*</i></label><div><input id="tOldPw" type="password"></div></div>
+      <div class="fr"><label>新密碼<i>*</i></label><div><input id="tNewPw" type="password" placeholder="至少 6 碼"></div></div>
+      <div class="fr"><label>再輸入一次<i>*</i></label><div><input id="tNewPw2" type="password"></div></div>
+      <div class="foot"><span id="tPwMsg" class="muted"></span><button class="primary" id="btnTPw">更新密碼</button></div>
+    </div>
   </div>
 </section>
 
@@ -610,6 +663,15 @@ $('btnCopy').onclick = () => {
   catch (e) { setMsg('statMsg', '無法自動複製，請手動選取內容後按 Ctrl+C'); }
 };
 
+
+// 教師端：清除時間、可收合區塊
+$('clrStart').onclick = () => { $('exStart').value = ''; };
+$('clrEnd').onclick = () => { $('exEnd').value = ''; };
+document.querySelectorAll('.sec').forEach(h => h.onclick = () => {
+  const body = h.nextElementSibling;
+  if (body) body.classList.toggle('hidden');
+  h.classList.toggle('closed');
+});
 show('login', true); show('student', false); show('teacher', false); show('logout', false);
 if (typeof google === 'undefined' || !google.script) setMsg('loginMsg', NO_BACKEND);
 </script>
