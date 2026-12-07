@@ -169,6 +169,7 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
     <div class="row" style="margin-top:8px"><label>每位學生可作答次數</label><input id="exAttempts" type="number" min="1" value="1"></div>
     <div class="row" style="margin-top:8px"><label>開始時間（留空＝不限）</label><input id="exStart" type="datetime-local"></div>
     <div class="row" style="margin-top:8px"><label>結束時間（留空＝不限）</label><input id="exEnd" type="datetime-local"></div>
+    <div class="row" style="margin-top:8px"><label>作答時限（分鐘）</label><input id="exMinutes" type="number" min="0" value="60"> <span class="muted">從學生開始作答起算；0＝不限，以結束時間為準</span></div>
     <p class="muted" style="margin:12px 0 4px">各分類題數（學生每次作答會隨機抽題，選項也會隨機排列）</p>
     <div id="catSetup"></div>
     <div class="row" style="margin-top:10px"><span id="exTotal" class="muted"></span><button class="primary" id="btnCreate">建立考試</button></div>
@@ -272,7 +273,7 @@ async function loadExams() {
     list.innerHTML = '<table><tr><th>考試</th><th>時間</th><th>題數</th><th>作答次數</th><th></th></tr>' +
       exams.map(e => {
         const left = e.maxAttempts - e.used;
-        const range = e.start ? `${e.start.slice(0, 16)} ～ ${e.end ? e.end.slice(0, 16) : '不限'}` : '不限時';
+        const range = (e.start ? `${e.start.slice(0, 16)} ～ ${e.end ? e.end.slice(0, 16) : '不限'}` : '不限時') + (e.minutes ? `（作答 ${e.minutes} 分鐘）` : '');
         const blocked = left <= 0 || (!e.inProgress && !!e.timeState);
         const btn = left <= 0 ? '停止作答' : (e.inProgress ? '繼續作答' : (e.timeState || '開始作答'));
         return `<tr><td>${esc(e.name)}</td><td>${esc(range)}</td><td>${e.count}</td><td>${e.used} / ${e.maxAttempts}</td>
@@ -509,7 +510,7 @@ $('btnCreate').onclick = async () => {
   });
   try {
     await api('createExam', TOKEN, { name: $('exName').value, cats: cats, attempts: Number($('exAttempts').value) || 1,
-      start: $('exStart').value, end: $('exEnd').value });
+      start: $('exStart').value, end: $('exEnd').value, minutes: Number($('exMinutes').value) || 0 });
     setMsg('exMsg', '考試已建立並開放', false);
     $('exName').value = ''; $('exStart').value = ''; $('exEnd').value = '';
     loadExamTable();
@@ -518,11 +519,11 @@ $('btnCreate').onclick = async () => {
 async function loadExamTable() {
   try {
     const list = await api('listExams', TOKEN);
-    $('examTable').innerHTML = list.length ? '<table><tr><th>考試</th><th>時間範圍</th><th>狀態</th><th>次數上限</th><th>已交卷</th><th>平均分</th><th>操作</th></tr>' +
+    $('examTable').innerHTML = list.length ? '<table><tr><th>考試</th><th>時間範圍</th><th>作答時限</th><th>狀態</th><th>次數上限</th><th>已交卷</th><th>平均分</th><th>操作</th></tr>' +
       list.map(e => {
         const range = e.start ? `${e.start.slice(0, 16)} ～ ${e.end ? e.end.slice(0, 16) : '不限'}` : '不限時';
         const state = !e.open ? '已關閉' : (e.timeState || '可作答');
-        return `<tr><td>${esc(e.name)}</td><td>${esc(range)}</td><td>${esc(state)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
+        return `<tr><td>${esc(e.name)}</td><td>${esc(range)}</td><td>${e.minutes ? e.minutes + ' 分鐘' : '不限'}</td><td>${esc(state)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
           <td style="white-space:nowrap">
             <button data-time="${esc(e.id)}">改時間</button>
             <button data-open="${esc(e.id)}" data-on="${e.open ? 0 : 1}">${e.open ? '關閉' : '開放'}</button>
@@ -535,6 +536,7 @@ async function loadExamTable() {
             <div class="row" style="justify-content:flex-start">
               <label>開始時間</label><input type="datetime-local" data-tstart="${esc(e.id)}" value="${esc(e.start ? e.start.slice(0, 16).replace(' ', 'T') : '')}">
               <label>結束時間</label><input type="datetime-local" data-tend="${esc(e.id)}" value="${esc(e.end ? e.end.slice(0, 16).replace(' ', 'T') : '')}">
+              <label>作答時限（分鐘）</label><input type="number" min="0" data-tmin="${esc(e.id)}" value="${e.minutes || 0}" style="width:90px">
             </div>
             <div class="row" style="margin-top:8px">
               <span class="muted">兩者皆留空＝不限時間</span>
@@ -556,7 +558,8 @@ async function loadExamTable() {
       const id = b.dataset.tsave;
       const st = tbl.querySelector(`[data-tstart="${CSS.escape(id)}"]`).value;
       const en = tbl.querySelector(`[data-tend="${CSS.escape(id)}"]`).value;
-      try { await api('setExamTime', TOKEN, id, st, en); setMsg('exMsg', '時間已更新', false); loadExamTable(); }
+      const mn = Number(tbl.querySelector(`[data-tmin="${CSS.escape(id)}"]`).value) || 0;
+      try { await api('setExamTime', TOKEN, id, st, en, mn); setMsg('exMsg', '時間已更新', false); loadExamTable(); }
       catch (e) { setMsg('exMsg', e.message); }
     });
     tbl.querySelectorAll('[data-open]').forEach(b => b.onclick = async () => {

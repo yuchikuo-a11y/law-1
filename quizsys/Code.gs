@@ -13,7 +13,7 @@ const TZ = 'Asia/Taipei';
 const SHEET = { BANK: '題庫', STU: '學生', EXAM: '考試', ATT: '作答', ITEM: '逐題' };
 const HEAD = {
   STU:  ['學號', '姓名', '密碼雜湊', '鹽', '建立時間'],
-  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間', '開始時間', '結束時間'],
+  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間', '開始時間', '結束時間', '作答時限'],
   ATT:  ['作答ID', '考試ID', '學號', '姓名', '次數序', '開始時間', '交卷時間', '狀態', '題目JSON', '作答JSON', '分數', '答對', '題數'],
   ITEM: ['作答ID', '考試ID', '學號', '姓名', '題目ID', '分類', '答對']
 };
@@ -335,7 +335,8 @@ function createExam(token, spec) {
   const sh = getSheet_(SHEET.EXAM, HEAD.EXAM);
   ensureHeaders_(sh, HEAD.EXAM);
   textCols_(sh, ['開始時間', '結束時間']);
-  sh.appendRow([id, name, JSON.stringify(clean), attempts, 'Y', nowStr_(), start, end]);
+  const minutes = Math.max(0, Math.floor(Number(spec.minutes) || 0));
+  sh.appendRow([id, name, JSON.stringify(clean), attempts, 'Y', nowStr_(), start, end, minutes]);
   return { id: id, total: total };
 }
 function attemptsSubmitted_(examId, sid) {
@@ -353,12 +354,13 @@ function listExams(token) {
       id: id, name: String(e['名稱']), spec: String(e['分類規格']),
       attempts: Number(e['可作答次數']), open: String(e['開放']).toUpperCase() === 'Y',
       submitted: done.length, avg: avg,
-      start: timeStr_(e['開始時間']), end: timeStr_(e['結束時間']), timeState: examWindow_(e)
+      start: timeStr_(e['開始時間']), end: timeStr_(e['結束時間']), timeState: examWindow_(e),
+      minutes: Math.floor(Number(e['作答時限']) || 0)
     };
   });
 }
 // 修改既有考試的開始／結束時間；兩者皆留空＝不限時間
-function setExamTime(token, examId, start, end) {
+function setExamTime(token, examId, start, end, minutes) {
   session_(token, 'teacher');
   const st = normTime_(start), en = normTime_(end);
   if (st && en && en <= st) throw new Error('結束時間必須晚於開始時間');
@@ -369,7 +371,9 @@ function setExamTime(token, examId, start, end) {
   const t2 = table_(SHEET.EXAM);
   const row = t2.rows.find(r => String(r['考試ID']) === String(examId));
   textCols_(ss_().getSheetByName(SHEET.EXAM), ['開始時間', '結束時間']);
-  updateRow_(SHEET.EXAM, row._row, t2.head, { '開始時間': st, '結束時間': en });
+  const patch = { '開始時間': st, '結束時間': en };
+  if (minutes !== undefined && minutes !== null && minutes !== '') patch['作答時限'] = Math.max(0, Math.floor(Number(minutes) || 0));
+  updateRow_(SHEET.EXAM, row._row, t2.head, patch);
   return '已更新';
 }
 // 刪除考試：連同該考試的作答與逐題紀錄一併刪除（需先在前端確認）
@@ -408,7 +412,7 @@ function autoSubmitExpired_(me) {
   table_(SHEET.ATT).rows.forEach(a => {
     if (a['狀態'] !== '作答中' || !attSid_(a['學號'], me.sid)) return;
     const ex = exams[String(a['考試ID'])];
-    const end = ex ? timeStr_(ex['結束時間']) : '';
+    const end = ex ? attemptDeadline_(ex, a['開始時間']) : '';
     if (end && now > end) {
       try { gradeAttempt_(me, String(a['作答ID']), null); } catch (e) { /* 忽略單筆錯誤 */ }
     }
@@ -430,7 +434,8 @@ function listExamsForStudent(token) {
       return {
         id: String(e['考試ID']), name: String(e['名稱']), count: count,
         maxAttempts: maxA, used: done, inProgress: inProg,
-        start: timeStr_(e['開始時間']), end: timeStr_(e['結束時間']), timeState: examWindow_(e)
+        start: timeStr_(e['開始時間']), end: timeStr_(e['結束時間']), timeState: examWindow_(e),
+        minutes: Math.floor(Number(e['作答時限']) || 0)
       };
     });
 }
@@ -447,7 +452,7 @@ function startExam(token, examId) {
   if (done >= Number(exam['可作答次數'])) throw new Error('已達作答次數上限');
   const inProg = mine.find(a => a['狀態'] === '作答中');
   if (inProg) {
-    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))), timing: timingOf_(exam) };
+    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))), timing: timingOf_(exam, inProg['開始時間']) };
   }
   const win = examWindow_(exam);
   if (win) throw new Error('此考試' + win);
@@ -474,11 +479,23 @@ function startExam(token, examId) {
     attId, examId, me.sid, me.name, done + 1, nowStr_(), '', '作答中',
     JSON.stringify(key), '', '', '', key.length
   ]);
-  return { attemptId: attId, questions: publicQs_(key), timing: timingOf_(exam) };
+  return { attemptId: attId, questions: publicQs_(key), timing: timingOf_(exam, nowStr_()) };
 }
-// 伺服器現在時間與考試結束時間，供前端倒數（以伺服器時間為準，避免本機時間不準）
-function timingOf_(exam) {
-  return { nowAt: nowStr_(), endAt: timeStr_(exam['結束時間']) };
+// 每位學生的截止時間：開始作答 + 作答時限，與考試結束時間取較早者；都沒有則回傳空字串
+function attemptDeadline_(exam, attemptStart) {
+  const end = timeStr_(exam['結束時間']);
+  const mins = Math.floor(Number(exam['作答時限']) || 0);
+  let byDur = '';
+  if (mins > 0 && attemptStart) {
+    const ms = Date.parse(timeStr_(attemptStart).replace(' ', 'T') + '+08:00') + mins * 60000;
+    byDur = Utilities.formatDate(new Date(ms), TZ, 'yyyy-MM-dd HH:mm:ss');
+  }
+  if (end && byDur) return byDur < end ? byDur : end;
+  return end || byDur;
+}
+// 伺服器現在時間與該次作答的截止時間，供前端倒數（以伺服器時間為準）
+function timingOf_(exam, attemptStart) {
+  return { nowAt: nowStr_(), endAt: attemptDeadline_(exam, attemptStart || nowStr_()) };
 }
 function publicQs_(key) {
   return key.map(q => ({ id: q.id, cat: q.cat, stem: q.stem, opts: q.opts }));
