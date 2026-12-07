@@ -13,7 +13,7 @@ const TZ = 'Asia/Taipei';
 const SHEET = { BANK: '題庫', STU: '學生', EXAM: '考試', ATT: '作答', ITEM: '逐題' };
 const HEAD = {
   STU:  ['學號', '姓名', '密碼雜湊', '鹽', '建立時間'],
-  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間', '開始時間', '結束時間', '作答時限', '滿分', '及格分數', '隨機排序', '出題方式', '固定題目', '視窗控制', 'Email提醒'],
+  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間', '開始時間', '結束時間', '作答時限', '滿分', '及格分數', '隨機排序', '出題方式', '固定題目', '視窗控制', 'Email提醒', '呈現樣式', '配分方式', '分類配分', '顯示分數', '作答記錄', '公布答案', '統計結果'],
   ATT:  ['作答ID', '考試ID', '學號', '姓名', '次數序', '開始時間', '交卷時間', '狀態', '題目JSON', '作答JSON', '分數', '答對', '題數', '切換次數'],
   ITEM: ['作答ID', '考試ID', '學號', '姓名', '題目ID', '分類', '答對']
 };
@@ -140,13 +140,23 @@ function sid_(s) { return String(s == null ? '' : s).trim(); }
 function numOr_(v, d) { return (v === '' || v == null) ? d : Number(v); }
 function examOpts_(e) {
   const flag = (v, d) => (v === '' || v == null) ? d : String(v).trim().toUpperCase() === 'Y';
+  const sel = (v, d) => (v === '' || v == null) ? d : String(v).trim();
+  let catPts = {};
+  try { catPts = JSON.parse(String(e['分類配分'] || '{}')) || {}; } catch (err) { catPts = {}; }
   return {
     maxScore: numOr_(e['滿分'], 100),
     passScore: numOr_(e['及格分數'], 60),
     shuffle: String(e['隨機排序'] == null ? '' : e['隨機排序']).trim().toUpperCase() !== 'N',
     fixed: String(e['出題方式'] || '').trim() === '固定',
     lock: flag(e['視窗控制'], false),
-    notify: flag(e['Email提醒'], false)
+    notify: flag(e['Email提醒'], false),
+    layout: sel(e['呈現樣式'], '一頁一題'),
+    scoring: sel(e['配分方式'], '平均配分'),
+    catPts: catPts,
+    showScore: flag(e['顯示分數'], true),
+    record: sel(e['作答記錄'], '交卷後'),
+    answers: sel(e['公布答案'], '交卷後'),
+    stats: sel(e['統計結果'], '不開放')
   };
 }
 const VIOLATION_LIMIT = 2; // 視窗控制：切換視窗達此次數即自動交卷
@@ -351,6 +361,29 @@ function createExam(token, spec) {
   if (maxScore <= 0) throw new Error('滿分必須大於 0');
   if (passScore < 0 || passScore > maxScore) throw new Error('及格分數必須介於 0 到滿分之間');
   // 固定出題：建立時就抽定題目，所有學生看到相同的題目
+  const layout = spec.layout || '一頁一題';
+  const scoring = spec.scoring || '平均配分';
+  const record = spec.record || '交卷後';
+  const answersRule = spec.answers || '交卷後';
+  const statRule = spec.stats || '不開放';
+  const allowed = (v, list, msg) => { if (list.indexOf(v) < 0) throw new Error(msg); };
+  allowed(layout, ['一頁一題', '全部一頁'], '呈現樣式設定錯誤');
+  allowed(scoring, ['平均配分', '自訂'], '配分方式設定錯誤');
+  allowed(record, ['不顯示', '交卷後', '批改後顯示', '測驗截止後'], '作答記錄設定錯誤');
+  allowed(answersRule, ['不公布', '交卷後', '及格後', '測驗截止後'], '公布答案設定錯誤');
+  allowed(statRule, ['不開放', '開放', '及格後開放', '結束後開放'], '統計結果設定錯誤');
+  // 自訂配分：依分類設定每題分數（題目隨機抽出，無法逐題設定）
+  let catPtsJson = '';
+  if (scoring === '自訂') {
+    const cp = {};
+    Object.keys(clean).forEach(code => {
+      const p = Number((spec.catPoints || {})[code]);
+      if (!(p > 0)) throw new Error('自訂配分：分類 ' + code + ' 的每題分數必須大於 0');
+      cp[code] = p;
+    });
+    catPtsJson = JSON.stringify(cp);
+  }
+  // 固定出題：建立時就抽定題目，所有學生看到相同的題目
   let fixedIds = '';
   if (spec.fixed) {
     const ids = [];
@@ -366,7 +399,8 @@ function createExam(token, spec) {
   const minutes = Math.max(0, Math.floor(Number(spec.minutes) || 0));
   sh.appendRow([id, name, JSON.stringify(clean), attempts, 'Y', nowStr_(), start, end, minutes,
     maxScore, passScore, spec.shuffle === false ? 'N' : 'Y', spec.fixed ? '固定' : '隨機', fixedIds,
-    spec.lock ? 'Y' : 'N', spec.notify ? 'Y' : 'N']);
+    spec.lock ? 'Y' : 'N', spec.notify ? 'Y' : 'N',
+    layout, scoring, catPtsJson, spec.showScore === false ? 'N' : 'Y', record, answersRule, statRule]);
   return { id: id, total: total };
 }
 function attemptsSubmitted_(examId, sid) {
@@ -512,7 +546,7 @@ function startExam(token, examId) {
   const lock = examOpts_(exam).lock;
   const inProg = mine.find(a => a['狀態'] === '作答中');
   if (inProg) {
-    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))), timing: timingOf_(exam, inProg['開始時間']), lock: lock };
+    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))), timing: timingOf_(exam, inProg['開始時間']), lock: lock, layout: examOpts_(exam).layout };
   }
   const win = examWindow_(exam);
   if (win) throw new Error('此考試' + win);
@@ -526,7 +560,7 @@ function startExam(token, examId) {
     attId, examId, me.sid, me.name, done + 1, nowStr_(), '', '作答中',
     JSON.stringify(key), '', '', '', key.length, 0
   ]);
-  return { attemptId: attId, questions: publicQs_(key), timing: timingOf_(exam, nowStr_()), lock: lock };
+  return { attemptId: attId, questions: publicQs_(key), timing: timingOf_(exam, nowStr_()), lock: lock, layout: examOpts_(exam).layout };
 }
 // 每位學生的截止時間：開始作答 + 作答時限，與考試結束時間取較早者；都沒有則回傳空字串
 function attemptDeadline_(exam, attemptStart) {
@@ -590,6 +624,65 @@ function notifyTeacher_(examName, me, score, passed) {
       me.sid + ' ' + me.name + ' 已交卷，分數 ' + score + '（' + (passed ? '及格' : '不及格') + '）\n交卷時間：' + nowStr_());
   } catch (e) { /* 寄信失敗不影響交卷 */ }
 }
+// 目前是否結束作答（有結束時間且已過）
+function ended_(exam) { const en = timeStr_(exam['結束時間']); return !!en && nowStr_() > en; }
+// 該學生在此考試是否曾經及格（含本次之前已交卷的紀錄）
+function anyPassed_(examId, sid, passScore) {
+  return table_(SHEET.ATT).rows.some(a => String(a['考試ID']) === String(examId) && attSid_(a['學號'], sid)
+    && a['狀態'] === '已交卷' && Number(a['分數']) >= passScore);
+}
+// 依設定判斷目前可以看到哪些內容：分數、作答記錄、公布答案、統計結果
+function visibility_(o, exam, passed, passedAny) {
+  const ended = ended_(exam || {});
+  const pick = (map, k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : false);
+  return {
+    score: !!o.showScore,
+    record: pick({ '不顯示': false, '交卷後': true, '批改後顯示': true, '測驗截止後': ended }, o.record),
+    answers: pick({ '不公布': false, '交卷後': true, '及格後': !!passed, '測驗截止後': ended }, o.answers),
+    stats: pick({ '不開放': false, '開放': true, '及格後開放': !!passedAny, '結束後開放': ended }, o.stats)
+  };
+}
+// 題目檢討：依可見範圍組出每題內容（不可見的欄位不回傳）
+function reviewItems_(key, ans, vis) {
+  if (!vis.record && !vis.answers) return [];
+  return key.map(q => {
+    const raw = ans[q.id];
+    const sel = (raw === undefined || raw === null || raw === '') ? null : Number(raw);
+    const item = { stem: q.stem, opts: q.opts };
+    if (vis.record) { item.selected = sel; item.ok = sel === q.correct; }
+    if (vis.answers) item.correct = q.correct;
+    return item;
+  });
+}
+// 學生回頭查看某次作答的檢討（依設定決定能否看到）
+function attemptReview(token, attemptId) {
+  const me = session_(token, 'student');
+  const att = table_(SHEET.ATT).rows.find(a => String(a['作答ID']) === String(attemptId));
+  if (!att || !attSid_(att['學號'], me.sid)) throw new Error('找不到作答紀錄');
+  if (att['狀態'] !== '已交卷') throw new Error('尚未交卷');
+  const exam = table_(SHEET.EXAM).rows.find(r => String(r['考試ID']) === String(att['考試ID'])) || {};
+  const o = examOpts_(exam);
+  const passed = Number(att['分數']) >= o.passScore;
+  const vis = visibility_(o, exam, passed, passed || anyPassed_(att['考試ID'], me.sid, o.passScore));
+  let ans = {};
+  try { ans = JSON.parse(String(att['作答JSON'] || '{}')) || {}; } catch (e) { ans = {}; }
+  return { review: reviewItems_(JSON.parse(String(att['題目JSON'])), ans, vis), reviewOk: vis.record || vis.answers };
+}
+// 學生查看全班統計（不含姓名與學號）
+function examStatsForStudent(token, examId) {
+  const me = session_(token, 'student');
+  examId = String(examId || '');
+  const exam = table_(SHEET.EXAM).rows.find(r => String(r['考試ID']) === examId);
+  if (!exam) throw new Error('找不到考試');
+  const o = examOpts_(exam);
+  if (!visibility_(o, exam, false, anyPassed_(examId, me.sid, o.passScore)).stats) throw new Error('目前尚未開放統計結果');
+  const s = statsCore_(examId);
+  return {
+    categories: s.categories,
+    questions: s.questions.map(q => ({ stem: q.stem, cat: q.cat, rate: q.rate, total: q.total }))
+  };
+}
+
 function gradeAttempt_(me, attemptId, answers) {
   const t = table_(SHEET.ATT);
   const att = t.rows.find(a => String(a['作答ID']) === String(attemptId));
@@ -600,52 +693,71 @@ function gradeAttempt_(me, attemptId, answers) {
   let saved = {};
   try { saved = JSON.parse(String(att['作答JSON'] || '{}')) || {}; } catch (e) { saved = {}; }
   const ans = (answers && Object.keys(answers).length) ? answers : saved;
-  let correct = 0;
+  const exam = table_(SHEET.EXAM).rows.find(r => String(r['考試ID']) === String(att['考試ID'])) || {};
+  const o = examOpts_(exam);
+  let correct = 0, earned = 0, possible = 0;
   const byCat = {};
   const itemRows = [];
-  const review = key.map(q => {
+  key.forEach(q => {
     const raw = ans[q.id];
     const sel = (raw === undefined || raw === null || raw === '') ? null : Number(raw);
     const ok = sel === q.correct;
-    if (ok) correct++;
+    const w = o.scoring === '自訂' ? (Number(o.catPts[q.code]) || 0) : 1;
+    if (ok) { correct++; earned += w; }
+    possible += w;
     byCat[q.cat] = byCat[q.cat] || { ok: 0, total: 0 };
     byCat[q.cat].total++;
     if (ok) byCat[q.cat].ok++;
     itemRows.push([String(attemptId), String(att['考試ID']), me.sid, me.name, q.id, q.cat, ok ? 'Y' : 'N']);
-    return { stem: q.stem, opts: q.opts, correct: q.correct, selected: sel, ok: ok };
   });
   const total = key.length;
-  const exam = table_(SHEET.EXAM).rows.find(r => String(r['考試ID']) === String(att['考試ID']));
-  const o = examOpts_(exam || {});
-  const score = total ? Math.round(correct / total * o.maxScore) : 0;
+  const ratio = o.scoring === '自訂' ? (possible ? earned / possible : 0) : (total ? correct / total : 0);
+  const score = Math.round(ratio * o.maxScore);
   const passed = score >= o.passScore;
+  const anyPass = passed || anyPassed_(att['考試ID'], me.sid, o.passScore);
 
   if (itemRows.length) {
     const ish = getSheet_(SHEET.ITEM, HEAD.ITEM);
     ish.getRange(ish.getLastRow() + 1, 1, itemRows.length, HEAD.ITEM.length).setValues(itemRows);
   }
   updateRow_(SHEET.ATT, att._row, t.head, {
-    '交卷時間': nowStr_(), '狀態': '已交卷', '分數': score, '答對': correct, '題數': total
+    '交卷時間': nowStr_(), '狀態': '已交卷', '分數': score, '答對': correct, '題數': total,
+    '作答JSON': JSON.stringify(ans)
   });
-  if (o.notify) notifyTeacher_(exam ? String(exam['名稱']) : '', me, score, passed);
-  return { score: score, correct: correct, total: total, byCat: byCat, review: review,
-    passed: passed, maxScore: o.maxScore, passScore: o.passScore };
+  if (o.notify) notifyTeacher_(String(exam['名稱'] || ''), me, score, passed);
+
+  const vis = visibility_(o, exam, passed, anyPass);
+  return {
+    score: vis.score ? score : null,
+    passed: vis.score ? passed : null,
+    correct: vis.score ? correct : null,
+    total: total, maxScore: o.maxScore, passScore: o.passScore,
+    byCat: vis.score ? byCat : {},
+    review: reviewItems_(key, ans, vis),
+    reviewOk: vis.record || vis.answers,
+    statsOk: vis.stats
+  };
 }
 
 function myResults(token) {
   const me = session_(token, 'student');
   autoSubmitExpired_(me);
   const exams = {};
-  table_(SHEET.EXAM).rows.forEach(e => { exams[String(e['考試ID'])] = { name: String(e['名稱']), o: examOpts_(e) }; });
+  table_(SHEET.EXAM).rows.forEach(e => { exams[String(e['考試ID'])] = { name: String(e['名稱']), o: examOpts_(e), row: e }; });
   return table_(SHEET.ATT).rows
     .filter(a => attSid_(a['學號'], me.sid) && a['狀態'] === '已交卷')
     .map(a => {
-      const ex = exams[String(a['考試ID'])] || { name: '', o: examOpts_({}) };
+      const ex = exams[String(a['考試ID'])] || { name: '', o: examOpts_({}), row: {} };
+      const score = Number(a['分數']);
+      const passed = score >= ex.o.passScore;
+      const vis = visibility_(ex.o, ex.row, passed, passed || anyPassed_(a['考試ID'], me.sid, ex.o.passScore));
       return {
-        attemptId: String(a['作答ID']), exam: ex.name,
-        no: Number(a['次數序']), time: String(a['交卷時間']), score: Number(a['分數']),
-        correct: Number(a['答對']), total: Number(a['題數']),
-        passed: Number(a['分數']) >= ex.o.passScore, maxScore: ex.o.maxScore
+        attemptId: String(a['作答ID']), examId: String(a['考試ID']), exam: ex.name,
+        no: Number(a['次數序']), time: String(a['交卷時間']),
+        score: vis.score ? score : null, maxScore: ex.o.maxScore,
+        passed: vis.score ? passed : null,
+        correct: vis.score ? Number(a['答對']) : null, total: Number(a['題數']),
+        reviewOk: vis.record || vis.answers, statsOk: vis.stats
       };
     })
     .sort((x, y) => (y.time > x.time ? 1 : -1));
@@ -655,6 +767,9 @@ function myResults(token) {
 // examId 留空代表全部考試
 function stats(token, examId) {
   session_(token, 'teacher');
+  return statsCore_(examId);
+}
+function statsCore_(examId) {
   examId = String(examId || '');
   const examNames = {}, examPass = {};
   table_(SHEET.EXAM).rows.forEach(e => {

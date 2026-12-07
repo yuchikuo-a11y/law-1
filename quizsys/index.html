@@ -128,13 +128,16 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
   <div id="quiz" class="hidden">
     <div class="card">
       <div class="row" style="margin-bottom:6px"><span id="nowText" class="muted"></span><span id="cdText" style="font-weight:600;font-variant-numeric:tabular-nums"></span></div>
-      <div class="row"><span id="progText" class="muted"></span><span id="catText" class="muted"></span></div>
-      <div class="bar" style="margin:8px 0 14px"><div id="bar" style="width:0"></div></div>
-      <div id="stem" style="font-size:1.08em;font-weight:600"></div>
-      <div id="opts"></div>
+      <div id="single">
+        <div class="row"><span id="progText" class="muted"></span><span id="catText" class="muted"></span></div>
+        <div class="bar" style="margin:8px 0 14px"><div id="bar" style="width:0"></div></div>
+        <div id="stem" style="font-size:1.08em;font-weight:600"></div>
+        <div id="opts"></div>
+      </div>
+      <div id="allQs" class="hidden"></div>
     </div>
-    <div class="card"><div class="muted" style="margin-bottom:8px">題號（藍色＝已作答）</div><div id="qgrid" class="grid"></div></div>
-    <div class="row">
+    <div class="card"><div class="muted" style="margin-bottom:8px">題號（藍色＝已作答；全部一頁時點題號可跳到該題）</div><div id="qgrid" class="grid"></div></div>
+    <div class="row" id="navRow">
       <span><button id="qPrev">上一題</button> <button id="qNext">下一題</button></span>
       <button class="primary" id="qSubmit">交卷</button>
     </div>
@@ -235,6 +238,43 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
         </div></div>
         <div class="fr"><label>題目選項</label><div>
           <label class="rad"><input type="checkbox" id="exShuffle" checked> 隨機排序（不同學生的答案選項順序不同）</label>
+        </div></div>
+        <div class="fr"><label>呈現樣式</label><div>
+          <label class="rad"><input type="radio" name="exLayout" value="一頁一題" checked> 一頁一題</label>
+          <label class="rad"><input type="radio" name="exLayout" value="全部一頁"> 全部一頁</label>
+        </div></div>
+        <div class="fr"><label>配分方式</label><div>
+          <label class="rad"><input type="radio" name="exScoring" value="平均配分" checked> 平均配分（每題同分）</label>
+          <label class="rad"><input type="radio" name="exScoring" value="自訂"> 自訂（在上方出題設定填各分類每題分數）</label>
+        </div></div>
+      </div>
+
+      <div class="sec">測驗結果</div>
+      <div class="secBody">
+        <div class="hint" style="margin:0 0 6px">「測驗截止後」需要設定結束時間才會生效。</div>
+        <div class="fr"><label>測驗分數</label><div>
+          <label class="rad"><input type="checkbox" id="exShowScore" checked> 顯示</label>
+          <div class="hint">勾選顯示，學生交卷後即可看到成績</div>
+        </div></div>
+        <div class="fr"><label>作答記錄</label><div>
+          <label class="rad"><input type="radio" name="exRecord" value="不顯示"> 不顯示</label>
+          <label class="rad"><input type="radio" name="exRecord" value="交卷後" checked> 交卷後</label>
+          <label class="rad"><input type="radio" name="exRecord" value="批改後顯示"> 批改後顯示</label>
+          <label class="rad"><input type="radio" name="exRecord" value="測驗截止後"> 測驗截止後</label>
+          <div class="hint">學生可看到自己每題的作答與對錯</div>
+        </div></div>
+        <div class="fr"><label>公布答案</label><div>
+          <label class="rad"><input type="radio" name="exAnswers" value="不公布"> 不公布</label>
+          <label class="rad"><input type="radio" name="exAnswers" value="交卷後"> 交卷後</label>
+          <label class="rad"><input type="radio" name="exAnswers" value="及格後"> 及格後</label>
+          <label class="rad"><input type="radio" name="exAnswers" value="測驗截止後" checked> 測驗截止後</label>
+        </div></div>
+        <div class="fr"><label>統計結果</label><div>
+          <label class="rad"><input type="radio" name="exStats" value="不開放"> 不開放</label>
+          <label class="rad"><input type="radio" name="exStats" value="開放"> 開放</label>
+          <label class="rad"><input type="radio" name="exStats" value="及格後開放"> 及格後開放</label>
+          <label class="rad"><input type="radio" name="exStats" value="結束後開放" checked> 結束後開放</label>
+          <div class="hint">學生可看到全班各分類平均與各題正確率（不含姓名）</div>
         </div></div>
       </div>
 
@@ -365,7 +405,7 @@ async function startExam(id, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api('startExam', TOKEN, id);
-    Q = { attemptId: r.attemptId, items: r.questions, i: 0, sel: {}, timer: null, endMs: null, offset: 0, auto: false, lock: !!r.lock, lastV: 0 };
+    Q = { attemptId: r.attemptId, items: r.questions, i: 0, sel: {}, timer: null, endMs: null, offset: 0, auto: false, lock: !!r.lock, lastV: 0, all: r.layout === '全部一頁' };
     startClock(r.timing);
     document.querySelectorAll('[data-sv]').forEach(b => b.classList.remove('on'));
     ['stuExams','stuResults','result'].forEach(x => show(x, false));
@@ -376,7 +416,22 @@ async function startExam(id, btn) {
 }
 function alert_(text) { $('examList').insertAdjacentHTML('afterbegin', `<p class="msg">${esc(text)}</p>`); }
 
+function renderAllQs_() {
+  $('allQs').innerHTML = Q.items.map((x, j) => `<div class="card" id="qa${j}" style="margin-bottom:12px">
+      <div class="muted">第 ${j + 1} 題・${esc(x.cat)}</div>
+      <div style="font-weight:600;margin:6px 0 10px">${esc(x.stem)}</div>
+      ${x.opts.map((o, k) => `<div class="opt${Q.sel[x.id] === k ? ' sel' : ''}" data-q="${j}" data-k="${k}"><strong>${CIRC[k]}</strong><span>${esc(o)}</span></div>`).join('')}
+    </div>`).join('');
+}
+$('allQs').addEventListener('click', e => {
+  const el = e.target.closest('.opt'); if (!el || !Q) return;
+  Q.sel[Q.items[Number(el.dataset.q)].id] = Number(el.dataset.k);
+  renderQ();
+  api('saveAnswers', TOKEN, Q.attemptId, Q.sel).catch(() => {});
+});
 function renderQ() {
+  show('single', !Q.all); show('allQs', !!Q.all); show('navRow', !Q.all);
+  if (Q.all) renderAllQs_();
   const n = Q.items.length, i = Q.i, it = Q.items[i];
   $('progText').textContent = `第 ${i + 1} / ${n} 題`;
   $('catText').textContent = it.cat;
@@ -456,6 +511,7 @@ window.addEventListener('blur', onLeave_);
 document.addEventListener('visibilitychange', () => { if (document.hidden) onLeave_(); });
 $('qgrid').addEventListener('click', e => {
   const b = e.target.closest('button[data-j]'); if (!b || !Q) return;
+  if (Q.all) { const el = document.getElementById('qa' + b.dataset.j); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   Q.i = Number(b.dataset.j); renderQ();
 });
 $('qPrev').onclick = () => { if (Q && Q.i > 0) { Q.i--; renderQ(); } };
@@ -483,21 +539,36 @@ async function submitNow(auto) {
   } finally { $('qSubmit').disabled = false; }
 }
 
+function reviewHtml_(items) {
+  return items.map((q, i) => {
+    const hasRec = q.selected !== undefined;
+    const tag = hasRec ? (q.ok ? '<span class="ok">答對</span>' : '<span class="bad">答錯</span>') : '';
+    return `<div class="rv">
+      <div class="muted">第 ${i + 1} 題・${tag}</div>
+      <div style="font-weight:600">${esc(q.stem)}</div>
+      ${q.opts.map((o, k) => `<div class="o${q.correct === k ? ' ok' : ''}">${CIRC[k]} ${esc(o)}</div>`).join('')}
+      ${hasRec ? `<div class="muted">你的答案：${q.selected === null ? '未作答' : CIRC[q.selected] + ' ' + esc(q.opts[q.selected])}</div>` : ''}
+    </div>`;
+  }).join('');
+}
 function renderResult(r) {
   show('quiz', false); show('result', true);
   if (Q) clearInterval(Q.timer);
   Q = null;
   $('score').previousElementSibling && ($('score').previousElementSibling.textContent =
     r.violation ? '切換視窗次數過多，已自動交卷' : r.auto ? '時間到，已自動交卷' : '作答結果');
-  $('score').innerHTML = `${r.correct} / ${r.total} 題答對　<span class="${r.passed ? 'ok' : 'bad'}">${r.score} 分（${r.passed ? '及格' : '不及格'}）</span>`;
-  const cats = Object.keys(r.byCat);
-  $('byCat').innerHTML = cats.length ? '<table><tr><th>分類</th><th>答對／題數</th></tr>' +
-    cats.map(c => `<tr><td>${esc(c)}</td><td>${r.byCat[c].ok} / ${r.byCat[c].total}</td></tr>`).join('') + '</table>' : '';
-  $('review').innerHTML = r.review.map((q, i) => `<div class="rv">
-      <div class="muted">第 ${i + 1} 題・${q.ok ? '<span class="ok">答對</span>' : '<span class="bad">答錯</span>'}</div>
-      <div style="font-weight:600">${esc(q.stem)}</div>
-      ${q.opts.map((o, k) => `<div class="o${k === q.correct ? ' ok' : ''}">${CIRC[k]} ${esc(o)}</div>`).join('')}
-      <div class="muted">你的答案：${q.selected === null ? '未作答' : CIRC[q.selected] + ' ' + esc(q.opts[q.selected])}</div></div>`).join('');
+  if (r.score === null || r.score === undefined) {
+    $('score').innerHTML = '<span class="muted">已交卷</span>';
+    $('byCat').innerHTML = '';
+  } else {
+    $('score').innerHTML = `${r.correct} / ${r.total} 題答對　<span class="${r.passed ? 'ok' : 'bad'}">${r.score} 分（${r.passed ? '及格' : '不及格'}）</span>`;
+    const cats = Object.keys(r.byCat || {});
+    $('byCat').innerHTML = cats.length ? '<table><tr><th>分類</th><th>答對／題數</th></tr>' +
+      cats.map(c => `<tr><td>${esc(c)}</td><td>${r.byCat[c].ok} / ${r.byCat[c].total}</td></tr>`).join('') + '</table>' : '';
+  }
+  $('review').innerHTML = r.reviewOk
+    ? reviewHtml_(r.review)
+    : '<p class="muted">目前依老師設定無法檢視作答內容，請於開放後至「我的成績」查看。</p>';
 }
 $('rBack').onclick = () => { Q = null; switchStu('stuExams'); };
 
@@ -506,9 +577,27 @@ async function loadResults() {
   box.innerHTML = '<span class="muted">載入中…</span>';
   try {
     const rows = await api('myResults', TOKEN);
-    box.innerHTML = rows.length ? '<table><tr><th>考試</th><th>次數</th><th>交卷時間</th><th>分數</th><th>答對</th></tr>' +
-      rows.map(r => `<tr><td>${esc(r.exam)}</td><td>第 ${r.no} 次</td><td>${esc(r.time)}</td><td><b>${r.score}</b>／${r.maxScore} <span class="${r.passed ? 'ok' : 'bad'}">${r.passed ? '及格' : '不及格'}</span></td><td>${r.correct} / ${r.total}</td></tr>`).join('') + '</table>'
+    box.innerHTML = rows.length ? '<table><tr><th>考試</th><th>次數</th><th>交卷時間</th><th>分數</th><th>答對</th><th></th></tr>' +
+      rows.map(r => `<tr><td>${esc(r.exam)}</td><td>第 ${r.no} 次</td><td>${esc(r.time)}</td>
+        <td>${r.score === null ? '<span class="muted">—</span>' : `<b>${r.score}</b>／${r.maxScore} <span class="${r.passed ? 'ok' : 'bad'}">${r.passed ? '及格' : '不及格'}</span>`}</td>
+        <td>${r.correct === null ? '—' : `${r.correct} / ${r.total}`}</td>
+        <td>${r.reviewOk ? `<button data-rev="${esc(r.attemptId)}">查看作答</button> ` : ''}${r.statsOk ? `<button data-stat="${esc(r.examId)}">全班統計</button>` : ''}</td></tr>`).join('') + '</table><div class="detail"></div>'
       : '<p class="muted">尚無成績紀錄。</p>';
+    box.querySelectorAll('[data-rev]').forEach(b => b.onclick = async () => {
+      try {
+        const d = await api('attemptReview', TOKEN, b.dataset.rev);
+        box.querySelector('.detail').innerHTML = `<div class="card"><h3 style="margin:0 0 6px">作答檢討</h3>${reviewHtml_(d.review)}</div>`;
+      } catch (e) { box.querySelector('.detail').innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
+    });
+    box.querySelectorAll('[data-stat]').forEach(b => b.onclick = async () => {
+      try {
+        const d = await api('examStatsForStudent', TOKEN, b.dataset.stat);
+        box.querySelector('.detail').innerHTML = `<div class="card"><h3 style="margin:0 0 6px">全班統計</h3>
+          ${d.categories.length ? '<table><tr><th>分類</th><th>平均正確率</th></tr>' + d.categories.map(c => `<tr><td>${esc(c.cat)}</td><td>${c.avg}%</td></tr>`).join('') + '</table>' : '<p class="muted">尚無資料</p>'}
+          ${d.questions.length ? '<table style="margin-top:10px"><tr><th>題目</th><th>分類</th><th>正確率</th></tr>' + d.questions.slice(0, 25).map(q => `<tr><td>${esc(q.stem)}</td><td>${esc(q.cat)}</td><td>${q.rate}%</td></tr>`).join('') + '</table>' : ''}
+        </div>`;
+      } catch (e) { box.querySelector('.detail').innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
+    });
   } catch (e) { box.innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
 }
 
@@ -591,9 +680,16 @@ async function loadCats() {
   $('catSetup').innerHTML = CATS.map((c, i) =>
     `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
       <span style="flex:1">${esc(c.name)} <span class="muted">${esc(c.subject)}・可出 ${c.pool} 題</span></span>
-      <input type="number" min="0" max="${c.pool}" value="${Math.min(10, c.pool)}" data-cat="${i}" style="width:84px"></div>`).join('');
+      <input type="number" min="0" max="${c.pool}" value="${Math.min(10, c.pool)}" data-cat="${i}" style="width:84px">
+      <span class="ptsCell" style="margin-left:10px">每題 <input type="number" min="0" step="0.5" value="1" data-pts="${i}" style="width:70px"> 分</span></div>`).join('');
   $('catSetup').querySelectorAll('[data-cat]').forEach(inp => inp.oninput = updateTotal);
+  document.querySelectorAll('input[name=exScoring]').forEach(r => r.onchange = syncPts);
+  syncPts();
   updateTotal();
+}
+function syncPts() {
+  const custom = document.querySelector('input[name=exScoring]:checked').value === '自訂';
+  document.querySelectorAll('.ptsCell').forEach(el => el.classList.toggle('hidden', !custom));
 }
 function updateTotal() {
   let t = 0;
@@ -601,10 +697,13 @@ function updateTotal() {
   $('exTotal').textContent = `本考試共 ${t} 題`;
 }
 $('btnCreate').onclick = async () => {
-  const cats = {};
+  const cats = {}, catPts = {};
   $('catSetup').querySelectorAll('[data-cat]').forEach(inp => {
     const n = Number(inp.value) || 0;
     if (n > 0) cats[CATS[Number(inp.dataset.cat)].code] = n;
+  });
+  $('catSetup').querySelectorAll('[data-pts]').forEach(inp => {
+    catPts[CATS[Number(inp.dataset.pts)].code] = Number(inp.value);
   });
   try {
     await api('createExam', TOKEN, { name: $('exName').value, cats: cats, attempts: Number($('exAttempts').value) || 1,
@@ -613,7 +712,14 @@ $('btnCreate').onclick = async () => {
       lock: document.querySelector('input[name=exLock]:checked').value === 'Y',
       notify: $('exNotify').checked,
       fixed: document.querySelector('input[name=exMode]:checked').value === '固定',
-      shuffle: $('exShuffle').checked });
+      shuffle: $('exShuffle').checked,
+      layout: document.querySelector('input[name=exLayout]:checked').value,
+      scoring: document.querySelector('input[name=exScoring]:checked').value,
+      catPoints: catPts,
+      showScore: $('exShowScore').checked,
+      record: document.querySelector('input[name=exRecord]:checked').value,
+      answers: document.querySelector('input[name=exAnswers]:checked').value,
+      stats: document.querySelector('input[name=exStats]:checked').value });
     setMsg('exMsg', '考試已建立並開放', false);
     $('exName').value = ''; $('exStart').value = ''; $('exEnd').value = '';
     loadExamTable();
