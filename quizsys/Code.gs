@@ -13,8 +13,8 @@ const TZ = 'Asia/Taipei';
 const SHEET = { BANK: '題庫', STU: '學生', EXAM: '考試', ATT: '作答', ITEM: '逐題' };
 const HEAD = {
   STU:  ['學號', '姓名', '密碼雜湊', '鹽', '建立時間'],
-  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間', '開始時間', '結束時間', '作答時限'],
-  ATT:  ['作答ID', '考試ID', '學號', '姓名', '次數序', '開始時間', '交卷時間', '狀態', '題目JSON', '作答JSON', '分數', '答對', '題數'],
+  EXAM: ['考試ID', '名稱', '分類規格', '可作答次數', '開放', '建立時間', '開始時間', '結束時間', '作答時限', '滿分', '及格分數', '隨機排序', '出題方式', '固定題目', '視窗控制', 'Email提醒'],
+  ATT:  ['作答ID', '考試ID', '學號', '姓名', '次數序', '開始時間', '交卷時間', '狀態', '題目JSON', '作答JSON', '分數', '答對', '題數', '切換次數'],
   ITEM: ['作答ID', '考試ID', '學號', '姓名', '題目ID', '分類', '答對']
 };
 
@@ -136,6 +136,21 @@ function shuffle_(a) {
 }
 function sid_(s) { return String(s == null ? '' : s).trim(); }
 // 作答紀錄的學號比對：舊資料可能把 00000 存成 0，所以純數字時以數值相等比對
+// 舊資料沒有的欄位取預設值
+function numOr_(v, d) { return (v === '' || v == null) ? d : Number(v); }
+function examOpts_(e) {
+  const flag = (v, d) => (v === '' || v == null) ? d : String(v).trim().toUpperCase() === 'Y';
+  return {
+    maxScore: numOr_(e['滿分'], 100),
+    passScore: numOr_(e['及格分數'], 60),
+    shuffle: String(e['隨機排序'] == null ? '' : e['隨機排序']).trim().toUpperCase() !== 'N',
+    fixed: String(e['出題方式'] || '').trim() === '固定',
+    lock: flag(e['視窗控制'], false),
+    notify: flag(e['Email提醒'], false)
+  };
+}
+const VIOLATION_LIMIT = 2; // 視窗控制：切換視窗達此次數即自動交卷
+
 function attSid_(stored, sid) {
   const a = sid_(stored);
   if (a === sid) return true;
@@ -331,12 +346,27 @@ function createExam(token, spec) {
   const attempts = Math.max(1, Math.floor(Number(spec.attempts) || 1));
   const start = normTime_(spec.start), end = normTime_(spec.end);
   if (start && end && end <= start) throw new Error('結束時間必須晚於開始時間');
+  const maxScore = Math.floor(numOr_(spec.maxScore, 100));
+  const passScore = numOr_(spec.passScore, 60);
+  if (maxScore <= 0) throw new Error('滿分必須大於 0');
+  if (passScore < 0 || passScore > maxScore) throw new Error('及格分數必須介於 0 到滿分之間');
+  // 固定出題：建立時就抽定題目，所有學生看到相同的題目
+  let fixedIds = '';
+  if (spec.fixed) {
+    const ids = [];
+    Object.keys(clean).forEach(code => {
+      shuffle_(pool.filter(q => q.code === code)).slice(0, clean[code]).forEach(q => ids.push(q.id));
+    });
+    fixedIds = JSON.stringify(shuffle_(ids));
+  }
   const id = 'E' + Utilities.getUuid().slice(0, 8);
   const sh = getSheet_(SHEET.EXAM, HEAD.EXAM);
   ensureHeaders_(sh, HEAD.EXAM);
   textCols_(sh, ['開始時間', '結束時間']);
   const minutes = Math.max(0, Math.floor(Number(spec.minutes) || 0));
-  sh.appendRow([id, name, JSON.stringify(clean), attempts, 'Y', nowStr_(), start, end, minutes]);
+  sh.appendRow([id, name, JSON.stringify(clean), attempts, 'Y', nowStr_(), start, end, minutes,
+    maxScore, passScore, spec.shuffle === false ? 'N' : 'Y', spec.fixed ? '固定' : '隨機', fixedIds,
+    spec.lock ? 'Y' : 'N', spec.notify ? 'Y' : 'N']);
   return { id: id, total: total };
 }
 function attemptsSubmitted_(examId, sid) {
@@ -435,11 +465,40 @@ function listExamsForStudent(token) {
         id: String(e['考試ID']), name: String(e['名稱']), count: count,
         maxAttempts: maxA, used: done, inProgress: inProg,
         start: timeStr_(e['開始時間']), end: timeStr_(e['結束時間']), timeState: examWindow_(e),
-        minutes: Math.floor(Number(e['作答時限']) || 0)
+        minutes: Math.floor(Number(e['作答時限']) || 0),
+        maxScore: examOpts_(e).maxScore, passScore: examOpts_(e).passScore, lock: examOpts_(e).lock
       };
     });
 }
-// 發題：每次作答都重新隨機抽題、隨機排列選項；答案只存在試算表中
+// 發題：隨機出題時每次作答都重新抽題；固定出題則使用建立時抽定的題目。答案只存在試算表中
+function buildKey_(exam, pool) {
+  const o = examOpts_(exam);
+  let picked = [];
+  if (o.fixed) {
+    const byId = {};
+    pool.forEach(q => { byId[q.id] = q; });
+    picked = JSON.parse(String(exam['固定題目'] || '[]')).map(id => {
+      if (!byId[id]) throw new Error('固定題目已不在題庫中，請老師重新建立測驗');
+      return byId[id];
+    });
+  } else {
+    const spec = JSON.parse(String(exam['分類規格']));
+    Object.keys(spec).forEach(code => {
+      const cands = shuffle_(pool.filter(q => q.code === code));
+      if (cands.length < spec[code]) throw new Error('分類 ' + code + ' 題庫不足');
+      cands.slice(0, spec[code]).forEach(q => picked.push(q));
+    });
+    picked = shuffle_(picked);
+  }
+  return picked.map(q => {
+    const perm = o.shuffle ? shuffle_([0, 1, 2, 3]) : [0, 1, 2, 3];
+    return {
+      id: q.id, code: q.code, cat: q.cat, stem: q.stem,
+      opts: perm.map(k => q.opts[k]),
+      correct: perm.indexOf(q.ans - 1)
+    };
+  });
+}
 function startExam(token, examId) {
   const me = session_(token, 'student');
   examId = String(examId || '');
@@ -450,36 +509,24 @@ function startExam(token, examId) {
   const mine = table_(SHEET.ATT).rows.filter(a => String(a['考試ID']) === examId && attSid_(a['學號'], me.sid));
   const done = mine.filter(a => a['狀態'] === '已交卷').length;
   if (done >= Number(exam['可作答次數'])) throw new Error('已達作答次數上限');
+  const lock = examOpts_(exam).lock;
   const inProg = mine.find(a => a['狀態'] === '作答中');
   if (inProg) {
-    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))), timing: timingOf_(exam, inProg['開始時間']) };
+    return { attemptId: String(inProg['作答ID']), questions: publicQs_(JSON.parse(String(inProg['題目JSON']))), timing: timingOf_(exam, inProg['開始時間']), lock: lock };
   }
   const win = examWindow_(exam);
   if (win) throw new Error('此考試' + win);
 
-  const spec = JSON.parse(String(exam['分類規格']));
-  const pool = pool_();
-  let key = [];
-  Object.keys(spec).forEach(code => {
-    const cands = shuffle_(pool.filter(q => q.code === code));
-    if (cands.length < spec[code]) throw new Error('分類 ' + code + ' 題庫不足');
-    cands.slice(0, spec[code]).forEach(q => {
-      const perm = shuffle_([0, 1, 2, 3]);
-      key.push({
-        id: q.id, code: code, cat: q.cat, stem: q.stem,
-        opts: perm.map(k => q.opts[k]),
-        correct: perm.indexOf(q.ans - 1)
-      });
-    });
-  });
-  key = shuffle_(key);
+  const key = buildKey_(exam, pool_());
 
   const attId = 'A' + Utilities.getUuid().slice(0, 8);
-  getSheet_(SHEET.ATT, HEAD.ATT).appendRow([
+  const sh = getSheet_(SHEET.ATT, HEAD.ATT);
+  ensureHeaders_(sh, HEAD.ATT);
+  sh.appendRow([
     attId, examId, me.sid, me.name, done + 1, nowStr_(), '', '作答中',
-    JSON.stringify(key), '', '', '', key.length
+    JSON.stringify(key), '', '', '', key.length, 0
   ]);
-  return { attemptId: attId, questions: publicQs_(key), timing: timingOf_(exam, nowStr_()) };
+  return { attemptId: attId, questions: publicQs_(key), timing: timingOf_(exam, nowStr_()), lock: lock };
 }
 // 每位學生的截止時間：開始作答 + 作答時限，與考試結束時間取較早者；都沒有則回傳空字串
 function attemptDeadline_(exam, attemptStart) {
@@ -517,6 +564,32 @@ function submitExam(token, attemptId, answers) {
   const me = session_(token, 'student');
   return gradeAttempt_(me, attemptId, answers);
 }
+// 視窗控制：作答中切換到其他視窗就累計一次，達上限即自動交卷（以已保存的答案評分）
+function reportViolation(token, attemptId) {
+  const me = session_(token, 'student');
+  const sh = ss_().getSheetByName(SHEET.ATT);
+  if (sh) ensureHeaders_(sh, HEAD.ATT);
+  const t = table_(SHEET.ATT);
+  const att = t.rows.find(a => String(a['作答ID']) === String(attemptId));
+  if (!att || !attSid_(att['學號'], me.sid)) throw new Error('找不到作答紀錄');
+  if (att['狀態'] !== '作答中') return { count: 0, closed: true };
+  const exam = table_(SHEET.EXAM).rows.find(r => String(r['考試ID']) === String(att['考試ID']));
+  if (!exam || !examOpts_(exam).lock) return { count: 0, closed: false };
+  const count = (Number(att['切換次數']) || 0) + 1;
+  updateRow_(SHEET.ATT, att._row, t.head, { '切換次數': count });
+  if (count >= VIOLATION_LIMIT) {
+    return { count: count, closed: true, result: gradeAttempt_(me, attemptId, null) };
+  }
+  return { count: count, closed: false, limit: VIOLATION_LIMIT };
+}
+function notifyTeacher_(examName, me, score, passed) {
+  try {
+    const to = Session.getEffectiveUser().getEmail();
+    if (!to) return;
+    MailApp.sendEmail(to, '【測驗交卷】' + examName,
+      me.sid + ' ' + me.name + ' 已交卷，分數 ' + score + '（' + (passed ? '及格' : '不及格') + '）\n交卷時間：' + nowStr_());
+  } catch (e) { /* 寄信失敗不影響交卷 */ }
+}
 function gradeAttempt_(me, attemptId, answers) {
   const t = table_(SHEET.ATT);
   const att = t.rows.find(a => String(a['作答ID']) === String(attemptId));
@@ -542,7 +615,10 @@ function gradeAttempt_(me, attemptId, answers) {
     return { stem: q.stem, opts: q.opts, correct: q.correct, selected: sel, ok: ok };
   });
   const total = key.length;
-  const score = total ? Math.round(correct / total * 100) : 0;
+  const exam = table_(SHEET.EXAM).rows.find(r => String(r['考試ID']) === String(att['考試ID']));
+  const o = examOpts_(exam || {});
+  const score = total ? Math.round(correct / total * o.maxScore) : 0;
+  const passed = score >= o.passScore;
 
   if (itemRows.length) {
     const ish = getSheet_(SHEET.ITEM, HEAD.ITEM);
@@ -551,21 +627,27 @@ function gradeAttempt_(me, attemptId, answers) {
   updateRow_(SHEET.ATT, att._row, t.head, {
     '交卷時間': nowStr_(), '狀態': '已交卷', '分數': score, '答對': correct, '題數': total
   });
-  return { score: score, correct: correct, total: total, byCat: byCat, review: review };
+  if (o.notify) notifyTeacher_(exam ? String(exam['名稱']) : '', me, score, passed);
+  return { score: score, correct: correct, total: total, byCat: byCat, review: review,
+    passed: passed, maxScore: o.maxScore, passScore: o.passScore };
 }
 
 function myResults(token) {
   const me = session_(token, 'student');
   autoSubmitExpired_(me);
   const exams = {};
-  table_(SHEET.EXAM).rows.forEach(e => { exams[String(e['考試ID'])] = String(e['名稱']); });
+  table_(SHEET.EXAM).rows.forEach(e => { exams[String(e['考試ID'])] = { name: String(e['名稱']), o: examOpts_(e) }; });
   return table_(SHEET.ATT).rows
     .filter(a => attSid_(a['學號'], me.sid) && a['狀態'] === '已交卷')
-    .map(a => ({
-      attemptId: String(a['作答ID']), exam: exams[String(a['考試ID'])] || '',
-      no: Number(a['次數序']), time: String(a['交卷時間']), score: Number(a['分數']),
-      correct: Number(a['答對']), total: Number(a['題數'])
-    }))
+    .map(a => {
+      const ex = exams[String(a['考試ID'])] || { name: '', o: examOpts_({}) };
+      return {
+        attemptId: String(a['作答ID']), exam: ex.name,
+        no: Number(a['次數序']), time: String(a['交卷時間']), score: Number(a['分數']),
+        correct: Number(a['答對']), total: Number(a['題數']),
+        passed: Number(a['分數']) >= ex.o.passScore, maxScore: ex.o.maxScore
+      };
+    })
     .sort((x, y) => (y.time > x.time ? 1 : -1));
 }
 
@@ -574,8 +656,11 @@ function myResults(token) {
 function stats(token, examId) {
   session_(token, 'teacher');
   examId = String(examId || '');
-  const examNames = {};
-  table_(SHEET.EXAM).rows.forEach(e => { examNames[String(e['考試ID'])] = String(e['名稱']); });
+  const examNames = {}, examPass = {};
+  table_(SHEET.EXAM).rows.forEach(e => {
+    examNames[String(e['考試ID'])] = String(e['名稱']);
+    examPass[String(e['考試ID'])] = examOpts_(e).passScore;
+  });
   const atts = table_(SHEET.ATT).rows
     .filter(a => a['狀態'] === '已交卷' && (!examId || String(a['考試ID']) === examId));
   const attIds = {};
@@ -619,7 +704,9 @@ function stats(token, examId) {
   const attempts = atts.map(a => ({
     attemptId: String(a['作答ID']), sid: sid_(a['學號']), name: String(a['姓名']),
     exam: examNames[String(a['考試ID'])] || '', no: Number(a['次數序']), time: String(a['交卷時間']),
-    score: Number(a['分數']), correct: Number(a['答對']), total: Number(a['題數'])
+    score: Number(a['分數']), correct: Number(a['答對']), total: Number(a['題數']),
+    passed: Number(a['分數']) >= (examPass[String(a['考試ID'])] == null ? 60 : examPass[String(a['考試ID'])]),
+    violations: Number(a['切換次數']) || 0
   })).sort((x, y) => (x.sid > y.sid ? 1 : x.sid < y.sid ? -1 : (y.time > x.time ? 1 : -1)));
 
   return { attempts: attempts, questions: questions, categories: categories, csv: buildCsv_(atts, per, examNames) };

@@ -77,6 +77,8 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
 #catSetup input{width:90px}
 #examTable table,#stuList table,#attTable table,#catTable table,#qTable table{margin-top:4px}
 #tStat textarea{min-height:90px}
+.fr input[type=radio],.fr input[type=checkbox]{width:auto;max-width:none;margin:0}
+.rad{display:flex;gap:8px;align-items:center;font-weight:normal;margin:4px 0;cursor:pointer}
 @media (max-width:640px){.fr{grid-template-columns:1fr;gap:6px}.fr>label{text-align:left;padding-top:0}.sheet{padding:20px 18px}}
 </style>
 </head>
@@ -205,6 +207,17 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
         <div class="fr"><label>結束時間</label><div class="inl"><input type="datetime-local" id="exEnd"><a class="lnk" id="clrEnd">清除</a></div></div>
         <div class="fr"><label>作答時限<i>*</i></label><div><div class="inl"><input type="number" id="exMinutes" min="0" value="60" style="width:110px"><span class="muted">分鐘</span></div><div class="hint">從學生開始作答起算；填 0 表示不限，以結束時間為準</div></div></div>
         <div class="fr"><label>可作答次數<i>*</i></label><div><input type="number" id="exAttempts" min="1" value="1" style="width:110px"></div></div>
+        <div class="fr"><label>滿分<i>*</i></label><div><input type="number" id="exMax" min="1" value="100" style="width:110px"></div></div>
+        <div class="fr"><label>及格分數<i>*</i></label><div><input type="number" id="exPass" min="0" value="60" style="width:110px"><div class="hint">成績達到此分數即為及格</div></div></div>
+        <div class="fr"><label>視窗控制</label><div>
+          <label class="rad"><input type="radio" name="exLock" value="N" checked> 無限制</label>
+          <label class="rad"><input type="radio" name="exLock" value="Y"> 禁止切換至其他視窗</label>
+          <div class="hint">切換視窗累計 2 次，系統會自動結束作答並交卷。有些手機或平板可能無法偵測切換視窗。</div>
+        </div></div>
+        <div class="fr"><label>Email 提醒</label><div>
+          <label class="rad"><input type="checkbox" id="exNotify"> 學生交卷後寄信通知老師</label>
+          <div class="hint">寄到執行此系統的 Google 帳號信箱。</div>
+        </div></div>
       </div>
 
       <div class="sec">出題設定</div>
@@ -212,6 +225,17 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
         <div class="hint" style="margin:0 0 6px">每個分類會隨機抽題，選項順序也會隨機排列</div>
         <div id="catSetup"></div>
         <div class="hint" id="exTotal" style="text-align:right;margin-top:8px"></div>
+      </div>
+
+      <div class="sec">題目形式</div>
+      <div class="secBody">
+        <div class="fr"><label>出題方式</label><div>
+          <label class="rad"><input type="radio" name="exMode" value="隨機" checked> 隨機（每位學生各自抽題）</label>
+          <label class="rad"><input type="radio" name="exMode" value="固定"> 固定（建立時抽定，所有學生題目相同）</label>
+        </div></div>
+        <div class="fr"><label>題目選項</label><div>
+          <label class="rad"><input type="checkbox" id="exShuffle" checked> 隨機排序（不同學生的答案選項順序不同）</label>
+        </div></div>
       </div>
 
       <div class="foot"><span id="exMsg" class="muted"></span><button class="primary" id="btnCreate">建立測驗</button></div>
@@ -326,7 +350,7 @@ async function loadExams() {
     list.innerHTML = '<table><tr><th>考試</th><th>時間</th><th>題數</th><th>作答次數</th><th></th></tr>' +
       exams.map(e => {
         const left = e.maxAttempts - e.used;
-        const range = (e.start ? `${e.start.slice(0, 16)} ～ ${e.end ? e.end.slice(0, 16) : '不限'}` : '不限時') + (e.minutes ? `（作答 ${e.minutes} 分鐘）` : '');
+        const range = (e.start ? `${e.start.slice(0, 16)} ～ ${e.end ? e.end.slice(0, 16) : '不限'}` : '不限時') + (e.minutes ? `（作答 ${e.minutes} 分鐘）` : '') + (e.lock ? '（禁止切換視窗）' : '');
         const blocked = left <= 0 || (!e.inProgress && !!e.timeState);
         const btn = left <= 0 ? '停止作答' : (e.inProgress ? '繼續作答' : (e.timeState || '開始作答'));
         return `<tr><td>${esc(e.name)}</td><td>${esc(range)}</td><td>${e.count}</td><td>${e.used} / ${e.maxAttempts}</td>
@@ -341,7 +365,7 @@ async function startExam(id, btn) {
   if (btn) btn.disabled = true;
   try {
     const r = await api('startExam', TOKEN, id);
-    Q = { attemptId: r.attemptId, items: r.questions, i: 0, sel: {}, timer: null, endMs: null, offset: 0, auto: false };
+    Q = { attemptId: r.attemptId, items: r.questions, i: 0, sel: {}, timer: null, endMs: null, offset: 0, auto: false, lock: !!r.lock, lastV: 0 };
     startClock(r.timing);
     document.querySelectorAll('[data-sv]').forEach(b => b.classList.remove('on'));
     ['stuExams','stuResults','result'].forEach(x => show(x, false));
@@ -410,6 +434,26 @@ function startClock(timing) {
   tick();
   Q.timer = setInterval(tick, 1000);
 }
+// 視窗控制：作答中切換到其他視窗，由伺服器累計次數；達上限自動交卷
+function onLeave_() {
+  if (!Q || !Q.lock || Q.auto) return;
+  if (Date.now() - Q.lastV < 1500) return; // 同一次切換可能同時觸發 blur 與 visibilitychange
+  Q.lastV = Date.now();
+  const id = Q.attemptId;
+  api('reportViolation', TOKEN, id).then(r => {
+    if (!Q || Q.attemptId !== id) return;
+    if (r.closed) {
+      Q.auto = true;
+      clearInterval(Q.timer);
+      r.result.violation = true;
+      renderResult(r.result);
+    } else {
+      setMsg('quizMsg', `偵測到切換視窗（第 ${r.count} 次），再切換 ${r.limit - r.count} 次將自動交卷`);
+    }
+  }).catch(() => {});
+}
+window.addEventListener('blur', onLeave_);
+document.addEventListener('visibilitychange', () => { if (document.hidden) onLeave_(); });
 $('qgrid').addEventListener('click', e => {
   const b = e.target.closest('button[data-j]'); if (!b || !Q) return;
   Q.i = Number(b.dataset.j); renderQ();
@@ -443,8 +487,9 @@ function renderResult(r) {
   show('quiz', false); show('result', true);
   if (Q) clearInterval(Q.timer);
   Q = null;
-  $('score').previousElementSibling && ($('score').previousElementSibling.textContent = r.auto ? '時間到，已自動交卷' : '作答結果');
-  $('score').innerHTML = `${r.correct} / ${r.total} 題答對　<span class="${r.score >= 60 ? 'ok' : 'bad'}">${r.score} 分</span>`;
+  $('score').previousElementSibling && ($('score').previousElementSibling.textContent =
+    r.violation ? '切換視窗次數過多，已自動交卷' : r.auto ? '時間到，已自動交卷' : '作答結果');
+  $('score').innerHTML = `${r.correct} / ${r.total} 題答對　<span class="${r.passed ? 'ok' : 'bad'}">${r.score} 分（${r.passed ? '及格' : '不及格'}）</span>`;
   const cats = Object.keys(r.byCat);
   $('byCat').innerHTML = cats.length ? '<table><tr><th>分類</th><th>答對／題數</th></tr>' +
     cats.map(c => `<tr><td>${esc(c)}</td><td>${r.byCat[c].ok} / ${r.byCat[c].total}</td></tr>`).join('') + '</table>' : '';
@@ -462,7 +507,7 @@ async function loadResults() {
   try {
     const rows = await api('myResults', TOKEN);
     box.innerHTML = rows.length ? '<table><tr><th>考試</th><th>次數</th><th>交卷時間</th><th>分數</th><th>答對</th></tr>' +
-      rows.map(r => `<tr><td>${esc(r.exam)}</td><td>第 ${r.no} 次</td><td>${esc(r.time)}</td><td><b>${r.score}</b></td><td>${r.correct} / ${r.total}</td></tr>`).join('') + '</table>'
+      rows.map(r => `<tr><td>${esc(r.exam)}</td><td>第 ${r.no} 次</td><td>${esc(r.time)}</td><td><b>${r.score}</b>／${r.maxScore} <span class="${r.passed ? 'ok' : 'bad'}">${r.passed ? '及格' : '不及格'}</span></td><td>${r.correct} / ${r.total}</td></tr>`).join('') + '</table>'
       : '<p class="muted">尚無成績紀錄。</p>';
   } catch (e) { box.innerHTML = `<p class="msg">${esc(e.message)}</p>`; }
 }
@@ -563,7 +608,12 @@ $('btnCreate').onclick = async () => {
   });
   try {
     await api('createExam', TOKEN, { name: $('exName').value, cats: cats, attempts: Number($('exAttempts').value) || 1,
-      start: $('exStart').value, end: $('exEnd').value, minutes: Number($('exMinutes').value) || 0 });
+      start: $('exStart').value, end: $('exEnd').value, minutes: Number($('exMinutes').value) || 0,
+      maxScore: Number($('exMax').value), passScore: Number($('exPass').value),
+      lock: document.querySelector('input[name=exLock]:checked').value === 'Y',
+      notify: $('exNotify').checked,
+      fixed: document.querySelector('input[name=exMode]:checked').value === '固定',
+      shuffle: $('exShuffle').checked });
     setMsg('exMsg', '考試已建立並開放', false);
     $('exName').value = ''; $('exStart').value = ''; $('exEnd').value = '';
     loadExamTable();
@@ -646,8 +696,8 @@ async function loadStats() {
   $('statMsg').textContent = '';
   try {
     const s = await api('stats', TOKEN, $('statExam').value);
-    $('attTable').innerHTML = s.attempts.length ? '<table><tr><th>學號</th><th>姓名</th><th>考試</th><th>次數</th><th>交卷時間</th><th>分數</th><th>答對</th></tr>' +
-      s.attempts.map(a => `<tr><td>${esc(a.sid)}</td><td>${esc(a.name)}</td><td>${esc(a.exam)}</td><td>${a.no}</td><td>${esc(a.time)}</td><td><b>${a.score}</b></td><td>${a.correct} / ${a.total}</td></tr>`).join('') + '</table>'
+    $('attTable').innerHTML = s.attempts.length ? '<table><tr><th>學號</th><th>姓名</th><th>考試</th><th>次數</th><th>交卷時間</th><th>分數</th><th>及格</th><th>答對</th><th>切換視窗</th></tr>' +
+      s.attempts.map(a => `<tr><td>${esc(a.sid)}</td><td>${esc(a.name)}</td><td>${esc(a.exam)}</td><td>${a.no}</td><td>${esc(a.time)}</td><td><b>${a.score}</b></td><td class="${a.passed ? 'ok' : 'bad'}">${a.passed ? '及格' : '不及格'}</td><td>${a.correct} / ${a.total}</td><td>${a.violations || ''}</td></tr>`).join('') + '</table>'
       : '<p class="muted">尚無作答紀錄。</p>';
     $('catTable').innerHTML = s.categories.length ? '<table><tr><th>分類</th><th>平均正確率</th><th>作答次數</th></tr>' +
       s.categories.map(c => `<tr><td>${esc(c.cat)}</td><td>${c.avg}%</td><td>${c.n}</td></tr>`).join('') + '</table>' : '';
