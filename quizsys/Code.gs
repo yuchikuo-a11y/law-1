@@ -44,6 +44,48 @@ function setup() {
   return '設定完成';
 }
 
+/* ============ JSON 介面（給 GitHub Pages 上的 PWA 使用） ============ */
+// 只開放前端會呼叫的函式；setup() 等管理用函式不對外
+const API_MAP = {
+  loginTeacher: loginTeacher,
+  loginStudent: loginStudent,
+  changeTeacherPassword: changeTeacherPassword,
+  importStudents: importStudents,
+  listStudents: listStudents,
+  addStudent: addStudent,
+  deleteStudent: deleteStudent,
+  setAllStudentPasswords: setAllStudentPasswords,
+  resetStudentPassword: resetStudentPassword,
+  bankSummary: bankSummary,
+  createExam: createExam,
+  listExams: listExams,
+  setExamTime: setExamTime,
+  deleteExam: deleteExam,
+  setExamOpen: setExamOpen,
+  listExamsForStudent: listExamsForStudent,
+  startExam: startExam,
+  saveAnswers: saveAnswers,
+  submitExam: submitExam,
+  reportViolation: reportViolation,
+  myResults: myResults,
+  attemptReview: attemptReview,
+  examStatsForStudent: examStatsForStudent,
+  stats: stats,
+};
+function doPost(e) {
+  let out;
+  try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const fn = String(body.fn || '');
+    if (!Object.prototype.hasOwnProperty.call(API_MAP, fn)) throw new Error('不支援的操作');
+    const args = Array.isArray(body.args) ? body.args : [];
+    out = { ok: true, data: API_MAP[fn].apply(null, args) };
+  } catch (err) {
+    out = { ok: false, error: String((err && err.message) || err) };
+  }
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
 function doGet() {
   return HtmlService.createHtmlOutputFromFile('index')
     .setTitle('民俗調理業評量系統')

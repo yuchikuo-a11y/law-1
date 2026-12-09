@@ -3,6 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1e3a8a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="評量系統">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>民俗調理業評量系統</title>
 <style>
 :root{--bg:#fafafa;--card:#fff;--ink:#111;--mut:#8a8a8a;--acc:#111;--ok:#16a34a;--bad:#dc2626;--line:#ececec;--warn:#fafafa}
@@ -325,15 +330,22 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;
 const CIRC = ['①','②','③','④'];
 const clean = m => String(m && m.message ? m.message : m).replace(/^.*?Exception:\s*/, '');
 const NO_BACKEND = '此頁面無法直接登入，請改用 Apps Script 部署的網頁應用程式網址開啟。';
+// 在 Apps Script 內開啟時使用 google.script；在 GitHub Pages（PWA）上則透過下方網址呼叫後端
+const HAS_GS = typeof google !== 'undefined' && !!(google && google.script && google.script.run);
+const API_URL = 'https://script.google.com/macros/s/AKfycby9dy0-0Ewq4kMeW1tUeJDmcIEjdtbWi8wiI31e1mkNbTi8m6ifK5O8Iv6N1YZznEOl8Q/exec';
 function api(fn, ...args) {
-  return new Promise((resolve, reject) => {
-    if (typeof google === 'undefined' || !google.script || !google.script.run) {
-      reject(new Error(NO_BACKEND)); return;
-    }
-    google.script.run
-      .withSuccessHandler(resolve)
-      .withFailureHandler(e => reject(new Error(clean(e))))[fn](...args);
-  });
+  if (HAS_GS) {
+    return new Promise((resolve, reject) => {
+      google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(e => reject(new Error(clean(e))))[fn](...args);
+    });
+  }
+  if (!API_URL) return Promise.reject(new Error(NO_BACKEND));
+  // 以 text/plain 送出，避免跨網域的預檢請求
+  return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
+    .then(r => { if (!r.ok) throw new Error('連線失敗（' + r.status + '）'); return r.json(); })
+    .then(j => { if (!j.ok) throw new Error(j.error || '發生錯誤'); return j.data; });
 }
 function show(id, on = true) { $(id).classList.toggle('hidden', !on); }
 function setMsg(id, text, isErr = true) { const el = $(id); el.textContent = text || ''; el.className = isErr ? 'msg' : 'msg ok'; }
@@ -829,7 +841,8 @@ document.querySelectorAll('.sec').forEach(h => h.onclick = () => {
   h.classList.toggle('closed');
 });
 show('login', true); show('student', false); show('teacher', false); show('logout', false);
-if (typeof google === 'undefined' || !google.script) setMsg('loginMsg', NO_BACKEND);
+if (!HAS_GS && !API_URL) setMsg('loginMsg', NO_BACKEND);
+if (!HAS_GS && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 </script>
 </body>
 </html>
