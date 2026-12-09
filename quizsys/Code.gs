@@ -30,15 +30,15 @@ function setup() {
   });
   const stuSh = getSheet_(SHEET.STU, HEAD.STU);
   stuSh.getRange('A:A').setNumberFormat('@'); // 學號保持文字格式（避免前導 0 消失）
-  // 預設學生帳號：學號 00000、密碼 00000（之後可自行修改）；已存在則略過
-  if (!table_(SHEET.STU).rows.some(r => sid_(r['學號']) === '00000')) {
+  // 預設學生帳號：學號 001、密碼 123456（之後可自行修改）；已存在則略過
+  if (!table_(SHEET.STU).rows.some(r => sid_(r['學號']) === '001')) {
     const dsalt = Utilities.getUuid();
-    stuSh.appendRow(['00000', '預設學生', hash_('00000', dsalt), dsalt, nowStr_()]);
+    stuSh.appendRow(['001', '預設學生', hash_('123456', dsalt), dsalt, nowStr_()]);
   }
   const examSh = getSheet_(SHEET.EXAM, HEAD.EXAM);
   ensureHeaders_(examSh, HEAD.EXAM);
   textCols_(examSh, ['開始時間', '結束時間']);
-  // 作答、逐題的學號欄（C 欄）也要是文字格式，否則 00000 會被存成 0，之後比對失敗
+  // 作答、逐題的學號欄（C 欄）也要是文字格式，否則學號會被存成數字，之後比對失敗
   getSheet_(SHEET.ATT, HEAD.ATT).getRange('C:C').setNumberFormat('@');
   getSheet_(SHEET.ITEM, HEAD.ITEM).getRange('C:C').setNumberFormat('@');
   return '設定完成';
@@ -177,7 +177,7 @@ function shuffle_(a) {
   return r;
 }
 function sid_(s) { return String(s == null ? '' : s).trim(); }
-// 作答紀錄的學號比對：舊資料可能把 00000 存成 0，所以純數字時以數值相等比對
+// 作答紀錄的學號比對：舊資料可能把學號存成數字（如 00000 → 0），所以純數字時以數值相等比對
 // 舊資料沒有的欄位取預設值
 function numOr_(v, d) { return (v === '' || v == null) ? d : Number(v); }
 function examOpts_(e) {
