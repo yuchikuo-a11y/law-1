@@ -86,10 +86,14 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
+// 網頁介面放在 GitHub Pages；這裡只提供後端，直接開啟時導向前端網址
+const FRONTEND_URL = 'https://yuchikuo-a11y.github.io/law-1/sportsrx/';
 function doGet() {
-  return HtmlService.createHtmlOutputFromFile('index')
-    .setTitle('運動處方評量系統')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  return HtmlService.createHtml(
+    '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<meta http-equiv="refresh" content="0;url=' + FRONTEND_URL + '"></head><body style="font-family:sans-serif;padding:24px">' +
+    '<p>運動處方評量系統後端運作中。請前往 <a href="' + FRONTEND_URL + '">' + FRONTEND_URL + '</a> 使用系統。</p></body></html>'
+  ).setTitle('運動處方評量系統');
 }
 
 /* ============ 基礎工具 ============ */
