@@ -233,7 +233,9 @@ function bank_() {
     .filter(r => String(r['id'] || '').trim() !== '')
     .map(r => ({
       id: String(r['id']),
-      code: String(r['category_code']),
+      // 題庫範圍（例如「期中考範圍」）與分類合併為代碼，出題時即可分開挑選
+      range: String(r['range'] || '').trim() || '未分類範圍',
+      code: (String(r['range'] || '').trim() || '未分類範圍') + '|' + String(r['category_code']),
       cat: String(r['category']),
       subject: String(r['subject']),
       stem: String(r['stem']),
@@ -253,7 +255,7 @@ function bankSummary(token) {
   const order = [];
   const seen = {};
   bank_().forEach(q => {
-    if (!seen[q.code]) { seen[q.code] = { code: q.code, name: q.cat, subject: q.subject, pool: 0 }; order.push(seen[q.code]); }
+    if (!seen[q.code]) { seen[q.code] = { code: q.code, range: q.range, name: q.cat, subject: q.subject, pool: 0 }; order.push(seen[q.code]); }
   });
   pool.forEach(q => { seen[q.code].pool++; });
   return order;
