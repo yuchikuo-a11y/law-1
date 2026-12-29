@@ -240,8 +240,9 @@ function bank_() {
       id: String(r['id']),
       // 題庫範圍（例如「期中考範圍」）與分類合併為代碼，出題時即可分開挑選
       range: String(r['range'] || '').trim() || '未分類範圍',
-      code: (String(r['range'] || '').trim() || '未分類範圍') + '|' + String(r['category_code']),
-      cat: String(r['category']),
+      // 計算題為獨立題型：與範圍合併為「期中考範圍|CALC」「期末考範圍|CALC」
+      code: (String(r['range'] || '').trim() || '未分類範圍') + '|' + (String(r['calc_type'] || '').trim() !== '' ? 'CALC' : String(r['category_code'])),
+      cat: String(r['calc_type'] || '').trim() !== '' ? '計算題' : String(r['category']),
       subject: String(r['subject']),
       stem: String(r['stem']),
       opts: ['option1', 'option2', 'option3', 'option4', 'option5'].map(k => String(r[k] == null ? '' : r[k])).filter(o => o !== ''),
@@ -261,14 +262,9 @@ function bankSummary(token) {
   const order = [];
   const seen = {};
   bank_().forEach(q => {
-    if (!seen[q.code]) { seen[q.code] = { code: q.code, range: q.range, name: q.cat, subject: q.subject, pool: 0, calcMid: 0, calcFin: 0 }; order.push(seen[q.code]); }
+    if (!seen[q.code]) { seen[q.code] = { code: q.code, range: q.range, name: q.cat, subject: q.subject, pool: 0 }; order.push(seen[q.code]); }
   });
-  pool.forEach(q => {
-    seen[q.code].pool++;
-    // 計算題：依題庫範圍分為期中計算題、期末計算題
-    if (q.calc && q.range.indexOf('期中') >= 0) seen[q.code].calcMid++;
-    if (q.calc && q.range.indexOf('期末') >= 0) seen[q.code].calcFin++;
-  });
+  pool.forEach(q => { seen[q.code].pool++; });
   return order;
 }
 
