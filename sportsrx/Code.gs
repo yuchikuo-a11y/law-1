@@ -455,6 +455,18 @@ function attemptsSubmitted_(examId, sid) {
   return table_(SHEET.ATT).rows.filter(r =>
     String(r['考試ID']) === examId && attSid_(r['學號'], sid) && r['狀態'] === '已交卷').length;
 }
+// 依分類規格統計各題庫範圍的題數（分類代碼格式為「範圍|分類」）
+function rangesOf_(specText) {
+  const out = {};
+  try {
+    const spec = JSON.parse(String(specText || '{}'));
+    Object.keys(spec).forEach(k => {
+      const r = k.indexOf('|') >= 0 ? k.split('|')[0] : '未分類範圍';
+      out[r] = (out[r] || 0) + Number(spec[k] || 0);
+    });
+  } catch (err) { /* 格式錯誤時不顯示範圍 */ }
+  return Object.keys(out).map(r => ({ range: r, count: out[r] }));
+}
 function listExams(token) {
   session_(token, 'teacher');
   const att = table_(SHEET.ATT).rows;
@@ -463,7 +475,7 @@ function listExams(token) {
     const done = att.filter(a => String(a['考試ID']) === id && a['狀態'] === '已交卷');
     const avg = done.length ? Math.round(done.reduce((s, a) => s + Number(a['分數'] || 0), 0) / done.length) : null;
     return {
-      id: id, name: String(e['名稱']), spec: String(e['分類規格']),
+      id: id, name: String(e['名稱']), spec: String(e['分類規格']), ranges: rangesOf_(e['分類規格']),
       attempts: Number(e['可作答次數']), open: String(e['開放']).toUpperCase() === 'Y',
       submitted: done.length, avg: avg,
       start: timeStr_(e['開始時間']), end: timeStr_(e['結束時間']), timeState: examWindow_(e),
