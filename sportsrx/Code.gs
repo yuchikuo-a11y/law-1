@@ -245,7 +245,8 @@ function bank_() {
       stem: String(r['stem']),
       opts: ['option1', 'option2', 'option3', 'option4', 'option5'].map(k => String(r[k] == null ? '' : r[k])).filter(o => o !== ''),
       ans: Number(r['answer']),
-      img: String(r['needs_image'] || '').trim().toUpperCase() === 'Y'
+      img: String(r['needs_image'] || '').trim().toUpperCase() === 'Y',
+      calc: String(r['calc_type'] || '').trim() !== ''
     }));
 }
 // 可出題：排除需附圖、選項不完整的題目
@@ -259,9 +260,14 @@ function bankSummary(token) {
   const order = [];
   const seen = {};
   bank_().forEach(q => {
-    if (!seen[q.code]) { seen[q.code] = { code: q.code, range: q.range, name: q.cat, subject: q.subject, pool: 0 }; order.push(seen[q.code]); }
+    if (!seen[q.code]) { seen[q.code] = { code: q.code, range: q.range, name: q.cat, subject: q.subject, pool: 0, calcMid: 0, calcFin: 0 }; order.push(seen[q.code]); }
   });
-  pool.forEach(q => { seen[q.code].pool++; });
+  pool.forEach(q => {
+    seen[q.code].pool++;
+    // 計算題：依題庫範圍分為期中計算題、期末計算題
+    if (q.calc && q.range.indexOf('期中') >= 0) seen[q.code].calcMid++;
+    if (q.calc && q.range.indexOf('期末') >= 0) seen[q.code].calcFin++;
+  });
   return order;
 }
 

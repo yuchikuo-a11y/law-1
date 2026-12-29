@@ -37,6 +37,7 @@ label{color:var(--mut);font-size:.92em;min-width:7em}
 .rg-mid{color:#1d4ed8;background:#dbeafe;border-color:#93c5fd}
 .rg-fin{color:#c2410c;background:#ffedd5;border-color:#fdba74}
 .rg-oth{color:#374151;background:#f3f4f6;border-color:#d1d5db}
+.rg-calc{border-style:dashed;font-weight:600}
 .rgRow-mid{border-left:4px solid #3b82f6 !important;padding-left:8px}
 .rgRow-fin{border-left:4px solid #f97316 !important;padding-left:8px}
 .rgRow-oth{border-left:4px solid #9ca3af !important;padding-left:8px}
@@ -700,7 +701,7 @@ async function loadCats() {
   if (!CATS.length) CATS = await api('bankSummary', TOKEN);
   $('catSetup').innerHTML = CATS.map((c, i) =>
     `<div class="row rgRow-${rgKey(c.range)}" style="padding:6px 0;border-bottom:1px solid var(--line)">
-      <span style="flex:1"><span class="rg rg-${rgKey(c.range)}">${esc(c.range)}</span>${esc(c.name)} <span class="muted">${esc(c.subject)}・可出 ${c.pool} 題</span></span>
+      <span style="flex:1"><span class="rg rg-${rgKey(c.range)}">${esc(c.range)}</span>${esc(c.name)} <span class="muted">${esc(c.subject)}・可出 ${c.pool} 題</span>${c.calcMid ? ` <span class="rg rg-mid rg-calc">期中計算題・${c.calcMid} 題</span>` : ''}${c.calcFin ? ` <span class="rg rg-fin rg-calc">期末計算題・${c.calcFin} 題</span>` : ''}</span>
       <input type="number" min="0" max="${c.pool}" value="${Math.min(10, c.pool)}" data-cat="${i}" style="width:84px">
       <span class="ptsCell" style="margin-left:10px">每題 <input type="number" min="0" step="0.5" value="1" data-pts="${i}" style="width:70px"> 分</span></div>`).join('');
   $('catSetup').querySelectorAll('[data-cat]').forEach(inp => inp.oninput = updateTotal);
