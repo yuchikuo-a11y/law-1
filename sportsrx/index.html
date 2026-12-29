@@ -32,6 +32,14 @@ textarea{width:100%;min-height:110px;font-family:ui-monospace,Menlo,monospace;fo
 label{color:var(--mut);font-size:.92em;min-width:7em}
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .muted{color:var(--mut);font-size:.9em}
+/* 題庫範圍顏色：期中考＝藍、期末考＝橘、其他＝灰 */
+.rg{display:inline-block;padding:1px 9px;border-radius:999px;font-size:.85em;margin-right:6px;border:1px solid;white-space:nowrap}
+.rg-mid{color:#1d4ed8;background:#dbeafe;border-color:#93c5fd}
+.rg-fin{color:#c2410c;background:#ffedd5;border-color:#fdba74}
+.rg-oth{color:#374151;background:#f3f4f6;border-color:#d1d5db}
+.rgRow-mid{border-left:4px solid #3b82f6 !important;padding-left:8px}
+.rgRow-fin{border-left:4px solid #f97316 !important;padding-left:8px}
+.rgRow-oth{border-left:4px solid #9ca3af !important;padding-left:8px}
 .hidden{display:none!important}
 .tabs{display:flex;gap:4px;margin-bottom:20px;border-bottom:1px solid var(--line)}
 .opt{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:6px;margin:8px 0;cursor:pointer;background:#fff}
@@ -691,14 +699,18 @@ let CATS = [];
 async function loadCats() {
   if (!CATS.length) CATS = await api('bankSummary', TOKEN);
   $('catSetup').innerHTML = CATS.map((c, i) =>
-    `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)">
-      <span style="flex:1"><span class="muted">［${esc(c.range)}］</span> ${esc(c.name)} <span class="muted">${esc(c.subject)}・可出 ${c.pool} 題</span></span>
+    `<div class="row rgRow-${rgKey(c.range)}" style="padding:6px 0;border-bottom:1px solid var(--line)">
+      <span style="flex:1"><span class="rg rg-${rgKey(c.range)}">${esc(c.range)}</span>${esc(c.name)} <span class="muted">${esc(c.subject)}・可出 ${c.pool} 題</span></span>
       <input type="number" min="0" max="${c.pool}" value="${Math.min(10, c.pool)}" data-cat="${i}" style="width:84px">
       <span class="ptsCell" style="margin-left:10px">每題 <input type="number" min="0" step="0.5" value="1" data-pts="${i}" style="width:70px"> 分</span></div>`).join('');
   $('catSetup').querySelectorAll('[data-cat]').forEach(inp => inp.oninput = updateTotal);
   document.querySelectorAll('input[name=exScoring]').forEach(r => r.onchange = syncPts);
   syncPts();
   updateTotal();
+}
+function rgKey(r) { return String(r || '').includes('期中') ? 'mid' : (String(r || '').includes('期末') ? 'fin' : 'oth'); }
+function rangeChips(ranges) {
+  return (ranges || []).map(x => `<span class="rg rg-${rgKey(x.range)}">${esc(x.range)}・${x.count} 題</span>`).join('');
 }
 function syncPts() {
   const custom = document.querySelector('input[name=exScoring]:checked').value === '自訂';
@@ -745,7 +757,7 @@ async function loadExamTable() {
       list.map(e => {
         const range = e.start ? `${e.start.slice(0, 16)} ～ ${e.end ? e.end.slice(0, 16) : '不限'}` : '不限時';
         const state = !e.open ? '已關閉' : (e.timeState || '可作答');
-        return `<tr><td>${esc(e.name)}</td><td>${esc(range)}</td><td>${e.minutes ? e.minutes + ' 分鐘' : '不限'}</td><td>${esc(state)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
+        return `<tr><td>${esc(e.name)}<div style="margin-top:4px">${rangeChips(e.ranges)}</div></td><td>${esc(range)}</td><td>${e.minutes ? e.minutes + ' 分鐘' : '不限'}</td><td>${esc(state)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
           <td style="white-space:nowrap">
             <button data-time="${esc(e.id)}">改時間</button>
             <button data-open="${esc(e.id)}" data-on="${e.open ? 0 : 1}">${e.open ? '關閉' : '開放'}</button>
