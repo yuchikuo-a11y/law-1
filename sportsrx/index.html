@@ -42,6 +42,18 @@ label{color:var(--mut);font-size:.92em;min-width:7em}
 .rgRow-fin{border-left:4px solid #f97316 !important;padding-left:8px}
 .rgRow-oth{border-left:4px solid #9ca3af !important;padding-left:8px}
 .hidden{display:none!important}
+.pq{padding:10px 0;border-bottom:1px dashed #ccc;break-inside:avoid}
+.pstem{margin-bottom:6px;line-height:1.7}
+.popts{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;padding-left:20px}
+.ansLine{margin-top:6px;color:#b91c1c;font-weight:600}
+.noans .ansLine{display:none}
+.pcalc{display:inline-block;border:1px solid #111;border-radius:4px;padding:0 6px;font-size:.85em;margin-right:4px}
+.ptitle{margin:0 0 4px}.pmeta{color:var(--mut);margin-bottom:12px}
+@media print{
+  body *{visibility:hidden}
+  #paperPrint,#paperPrint *{visibility:visible}
+  #paperPrint{position:absolute;left:0;top:0;width:100%;padding:16px;box-sizing:border-box}
+}
 .tabs{display:flex;gap:4px;margin-bottom:20px;border-bottom:1px solid var(--line)}
 .opt{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:6px;margin:8px 0;cursor:pointer;background:#fff}
 .opt:hover{border-color:#cfcfcf}
@@ -298,6 +310,20 @@ h3{font-weight:600;font-size:1em;margin:22px 0 6px}
     <div class="sheet">
       <h2 class="ttl">測驗列表</h2>
       <div id="examTable"></div>
+    </div>
+
+    <div id="paperView" class="sheet hidden">
+      <div class="row noprint">
+        <h2 class="ttl" id="paperTitle" style="margin:0"></h2>
+        <span>
+          <label class="rad"><input type="checkbox" id="showAns" checked> 顯示解答</label>
+          <button id="btnReroll">重新抽題</button>
+          <button class="primary" id="btnPrint">列印</button>
+          <button id="btnPaperClose">關閉</button>
+        </span>
+      </div>
+      <p class="muted noprint" id="paperNote"></p>
+      <div id="paperPrint"></div>
     </div>
   </div>
 
@@ -751,6 +777,37 @@ $('btnCreate').onclick = async () => {
     loadExamTable();
   } catch (e) { setMsg('exMsg', e.message); }
 };
+let PAPER = null, PAPER_ID = null;
+async function openPaper(id) {
+  PAPER_ID = id;
+  await loadPaper();
+  show('paperView', true);
+  $('paperView').scrollIntoView({ behavior: 'smooth' });
+}
+async function loadPaper() {
+  try { PAPER = await api('previewExam', TOKEN, PAPER_ID); renderPaper(); }
+  catch (e) { setMsg('exMsg', e.message); }
+}
+function renderPaper() {
+  const p = PAPER;
+  $('paperTitle').textContent = p.name;
+  $('paperNote').textContent = p.fixed
+    ? '固定出題：以下為建立測驗時抽定的題目，所有學生相同。'
+    : '隨機出題：以下為一組抽樣預覽，學生實際作答的題目與選項順序會不同。按「重新抽題」可換一組。';
+  $('btnReroll').classList.toggle('hidden', p.fixed);
+  $('paperPrint').innerHTML = `<h2 class="ptitle">${esc(p.name)}</h2><div class="pmeta">滿分 ${p.maxScore} 分・共 ${p.count} 題</div>` +
+    p.questions.map(q => `<div class="pq">
+      <div class="pstem"><b>${q.no}.</b> <span class="rg rg-${rgKey(q.range)}">${esc(q.range)}</span>${q.calc ? '<span class="pcalc">計算題</span>' : ''}${esc(q.stem)}</div>
+      <div class="popts">${q.opts.map((o, i) => `<span>(${'ABCDE'[i]}) ${esc(o)}</span>`).join('')}</div>
+      <div class="ansLine">解答：${q.ans >= 1 && q.ans <= q.opts.length ? 'ABCDE'[q.ans - 1] : '—'}</div>
+    </div>`).join('');
+  applyAns();
+}
+function applyAns() { $('paperPrint').classList.toggle('noans', !$('showAns').checked); }
+$('showAns').onchange = applyAns;
+$('btnReroll').onclick = loadPaper;
+$('btnPrint').onclick = () => window.print();
+$('btnPaperClose').onclick = () => show('paperView', false);
 async function loadExamTable() {
   try {
     const list = await api('listExams', TOKEN);
@@ -760,6 +817,7 @@ async function loadExamTable() {
         const state = !e.open ? '已關閉' : (e.timeState || '可作答');
         return `<tr><td>${esc(e.name)}<div style="margin-top:4px">${rangeChips(e.ranges)}</div></td><td>${esc(range)}</td><td>${e.minutes ? e.minutes + ' 分鐘' : '不限'}</td><td>${esc(state)}</td><td>${e.attempts}</td><td>${e.submitted}</td><td>${e.avg == null ? '—' : e.avg}</td>
           <td style="white-space:nowrap">
+            <button data-prev="${esc(e.id)}">預覽列印</button>
             <button data-time="${esc(e.id)}">改時間</button>
             <button data-open="${esc(e.id)}" data-on="${e.open ? 0 : 1}">${e.open ? '關閉' : '開放'}</button>
             <button data-del="${esc(e.id)}">刪除</button>
@@ -781,6 +839,7 @@ async function loadExamTable() {
       }).join('') + '</table>'
       : '<p class="muted">尚未建立考試。</p>';
     const tbl = $('examTable');
+    tbl.querySelectorAll('[data-prev]').forEach(b => b.onclick = () => openPaper(b.dataset.prev));
     tbl.querySelectorAll('[data-time]').forEach(b => b.onclick = () => {
       tbl.querySelector(`[data-trow="${CSS.escape(b.dataset.time)}"]`).classList.remove('hidden');
     });

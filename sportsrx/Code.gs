@@ -59,6 +59,7 @@ const API_MAP = {
   bankSummary: bankSummary,
   createExam: createExam,
   listExams: listExams,
+  previewExam: previewExam,
   setExamTime: setExamTime,
   deleteExam: deleteExam,
   setExamOpen: setExamOpen,
@@ -472,6 +473,38 @@ function rangesOf_(specText) {
     });
   } catch (err) { /* 格式錯誤時不顯示範圍 */ }
   return Object.keys(out).map(r => ({ range: r, count: out[r] }));
+}
+// 教師預覽試卷（含解答）：固定出題使用建立時抽定的題目；隨機出題則抽取一組樣本
+// 選項依題庫原始順序列出，解答以題庫的正確選項標示
+function previewExam(token, examId) {
+  session_(token, 'teacher');
+  const ex = table_(SHEET.EXAM).rows.find(r => String(r['考試ID']) === String(examId));
+  if (!ex) throw new Error('找不到考試');
+  const o = examOpts_(ex);
+  let picked = [];
+  if (o.fixed) {
+    const byId = {};
+    bank_().forEach(q => { byId[q.id] = q; });
+    picked = JSON.parse(String(ex['固定題目'] || '[]')).map(id => {
+      if (!byId[id]) throw new Error('固定題目已不在題庫中，請重新建立測驗');
+      return byId[id];
+    });
+  } else {
+    const pool = pool_();
+    const spec = JSON.parse(String(ex['分類規格']));
+    Object.keys(spec).forEach(code => {
+      const cands = shuffle_(pool.filter(q => q.code === code));
+      if (cands.length < spec[code]) throw new Error('分類 ' + code + ' 題庫不足');
+      cands.slice(0, spec[code]).forEach(q => picked.push(q));
+    });
+    picked = shuffle_(picked);
+  }
+  return {
+    name: String(ex['名稱']), fixed: o.fixed, maxScore: o.maxScore, count: picked.length,
+    questions: picked.map((q, i) => ({
+      no: i + 1, cat: q.cat, range: q.range, calc: !!q.calc, stem: q.stem, opts: q.opts, ans: q.ans
+    }))
+  };
 }
 function listExams(token) {
   session_(token, 'teacher');
